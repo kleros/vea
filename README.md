@@ -127,3 +127,5 @@ $ hardhat-completion install
 
 $ exec bash
 ```
+
+<!-- docs: minor wording note -->
