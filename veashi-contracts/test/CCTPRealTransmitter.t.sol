@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {Vm} from "forge-std/Vm.sol";
+import {Yaho} from "@hashi/Yaho.sol";
+import {Yaru} from "@hashi/Yaru.sol";
+import {Hashi} from "@hashi/Hashi.sol";
+import {IReporter as IHashiReporter} from "@hashi/interfaces/IReporter.sol";
+import {IAdapter as IHashiAdapter} from "@hashi/interfaces/IAdapter.sol";
+import {Message} from "@hashi/interfaces/IMessage.sol";
+import {CCTPReporter} from "../src/adapters/cctp/CCTPReporter.sol";
+import {CCTPAdapter} from "../src/adapters/cctp/CCTPAdapter.sol";
+import {IMessageTransmitterV2} from "../src/adapters/cctp/interfaces/IMessageTransmitterV2.sol";
+import {GatewayHarness, RecordingReceiver} from "./utils/Mocks.sol";
+import {CCTPMessageV2} from "./utils/CCTPMocks.sol";
+import {CCTPMessageTransmitterV2Code} from "./utils/CCTPMessageTransmitterV2Code.sol";
+
+/// @dev The admin part of Circle's MessageTransmitterV2 (MessageTransmitterV2.sol:91-131, Attestable.sol).
+interface IMessageTransmitterV2Admin {
+    function initialize(
+        address owner_,
+        address pauser_,
+        address rescuer_,
+        address attesterManager_,
+        address[] calldata attesters_,
+        uint256 signatureThreshold_,
+        uint256 maxMessageBodySize_
+    ) external;
+
+    function signatureThreshold() external view returns (uint256);
+
+    function isEnabledAttester(address attester) external view returns (bool);
+
+    function getNumEnabledAttesters() external view returns (uint256);
+}
+
+/// @notice SPEC TA7: the reporter and the adapter against Circle's REAL MessageTransmitterV2 code, without a fork.
+/// The implementations of Arc testnet and Arbitrum Sepolia are etched at their own addresses and initialized with
+/// one test attester; messages are filled and signed the way Circle's attestation service does (cctp-facts §7).
+contract VACCTPRealTransmitterTest is Test {
+    uint256 internal constant ARC = 5042002;
+    uint256 internal constant ARBITRUM_SEPOLIA = 421614;
+    uint32 internal constant ARC_DOMAIN = 26;
+    uint32 internal constant ARBITRUM_SEPOLIA_DOMAIN = 3;
+    address internal constant ARC_TRANSMITTER = 0xA849059BC1F6Fff867eF77bed6fA874f77a62466;
+    address internal constant ARBITRUM_SEPOLIA_TRANSMITTER = 0x81066282D4eBf50142af2491dAEdb8376DCf420C;
+    bytes32 internal constant ARC_CODE_SHA256 = 0xd4330e87e984df3caf1a51e7e86e61917498047cdeefc44bb0e5b8fecfb9eb45;
+    bytes32 internal constant ARBITRUM_SEPOLIA_CODE_SHA256 =
+        0xbad293319d77ab3eed9877b254f57c176ef942e6f1afc7baf352e5685481a775;
+
+    struct Side {
+        uint256 chainId;
+        address transmitter;
+        Yaho yaho;
+        GatewayHarness gateway;
+        CCTPReporter reporter;
+        CCTPAdapter adapter;
+    }
+
+    uint256 internal attesterKey = uint256(keccak256("veashi test attester"));
+    address internal governor = makeAddr("governor");
+    Side internal arc;
+    Side internal arb;
+
+    function setUp() public {
+        vm.etch(ARC_TRANSMITTER, CCTPMessageTransmitterV2Code.ARC_TESTNET);
+        vm.etch(ARBITRUM_SEPOLIA_TRANSMITTER, CCTPMessageTransmitterV2Code.ARBITRUM_SEPOLIA);
+        address[] memory attesters = new address[](1);
+        attesters[0] = vm.addr(attesterKey);
+        address[2] memory transmitters = [ARC_TRANSMITTER, ARBITRUM_SEPOLIA_TRANSMITTER];
+        for (uint256 i = 0; i < transmitters.length; i++) {
+            IMessageTransmitterV2Admin(transmitters[i]).initialize(
+                makeAddr("owner"),
+                makeAddr("pauser"),
+                makeAddr("rescuer"),
+                makeAddr("attesterManager"),
+                attesters,
+                1,
+                8192
+            );
+        }
+
+        arc = _deploy(ARC, ARC_TRANSMITTER, ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_DOMAIN);
+        arb = _deploy(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_TRANSMITTER, ARC, ARC_DOMAIN);
+        // Each adapter takes the other chain's reporter, configured on its own chain id.
+        vm.chainId(ARBITRUM_SEPOLIA);
+        vm.prank(governor);
+        arb.adapter.setReporterByChain(ARC, ARC_DOMAIN, address(arc.reporter), 2000);
+        vm.chainId(ARC);
+        vm.prank(governor);
+        arc.adapter.setReporterByChain(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_DOMAIN, address(arb.reporter), 2000);
+    }
+
+    /// TA7: the etched code is the cited code, and the initialized transmitters read as configured.
+    function test_EtchedCodeIsCirclesImplementation() public view {
+        assertEq(ARC_TRANSMITTER.code.length, 16882);
+        assertEq(ARBITRUM_SEPOLIA_TRANSMITTER.code.length, 16882);
+        assertEq(sha256(ARC_TRANSMITTER.code), ARC_CODE_SHA256);
+        assertEq(sha256(ARBITRUM_SEPOLIA_TRANSMITTER.code), ARBITRUM_SEPOLIA_CODE_SHA256);
+        // The two differ only in the localDomain immutable.
+        bytes memory a = ARC_TRANSMITTER.code;
+        bytes memory b = ARBITRUM_SEPOLIA_TRANSMITTER.code;
+        uint256[4] memory offsets = [uint256(1989), 2416, 6064, 8068];
+        uint256 k;
+        for (uint256 i = 0; i < a.length; i++) {
+            if (a[i] == b[i]) continue;
+            assertEq(i, offsets[k++]);
+            assertEq(uint8(a[i]), ARC_DOMAIN);
+            assertEq(uint8(b[i]), ARBITRUM_SEPOLIA_DOMAIN);
+        }
+        assertEq(k, 4);
+
+        _assertTransmitter(ARC_TRANSMITTER, ARC_DOMAIN);
+        _assertTransmitter(ARBITRUM_SEPOLIA_TRANSMITTER, ARBITRUM_SEPOLIA_DOMAIN);
+        assertEq(arc.reporter.LOCAL_DOMAIN(), ARC_DOMAIN);
+        assertEq(arc.adapter.LOCAL_DOMAIN(), ARC_DOMAIN);
+        assertEq(arb.reporter.LOCAL_DOMAIN(), ARBITRUM_SEPOLIA_DOMAIN);
+        assertEq(arb.adapter.LOCAL_DOMAIN(), ARBITRUM_SEPOLIA_DOMAIN);
+    }
+
+    /// TA7, route A (disputes): Arc reporter -> real `sendMessage` -> fill and sign -> real `receiveMessage` on
+    /// Arbitrum Sepolia -> adapter -> Yaru -> receiver.
+    function test_ArcToArbitrumSepolia() public {
+        _roundTrip(arc, arb, keccak256("route A nonce"));
+    }
+
+    /// TA7, route B (rulings): Arbitrum Sepolia reporter -> real `sendMessage` -> real `receiveMessage` on Arc.
+    function test_ArbitrumSepoliaToArc() public {
+        _roundTrip(arb, arc, keccak256("route B nonce"));
+    }
+
+    /// TA7, RA10.3, RA11: attested at 1000 into a 2000 source, Circle's real `receiveMessage` routes it to the
+    /// unfinalized handler and returns the adapter's own `FinalityTooLow(1000, 2000)`; its nonce write is rolled
+    /// back. The same nonce re-attested at 2000 is then accepted, and a replay is refused by Circle.
+    function test_FinalityRefusalKeepsTheNonceForTheReattestation() public {
+        (bytes memory sent, Message memory message, bytes32 messageHash, uint256 messageId) = _send(arb, arc);
+        bytes32 nonce = keccak256("re-attested nonce");
+
+        bytes memory early = CCTPMessageV2.fill(sent, nonce, 1000);
+        vm.expectRevert(abi.encodeWithSelector(CCTPAdapter.FinalityTooLow.selector, 1000, 2000));
+        IMessageTransmitterV2(ARC_TRANSMITTER).receiveMessage(early, _attest(early));
+        assertEq(IMessageTransmitterV2(ARC_TRANSMITTER).usedNonces(nonce), 0, "nonce burnt by a refused message");
+        assertEq(arc.adapter.getHash(ARBITRUM_SEPOLIA, messageId), bytes32(0));
+
+        bytes memory finalized = CCTPMessageV2.fill(sent, nonce, 2000);
+        assertTrue(IMessageTransmitterV2(ARC_TRANSMITTER).receiveMessage(finalized, _attest(finalized)));
+        assertEq(IMessageTransmitterV2(ARC_TRANSMITTER).usedNonces(nonce), 1);
+        assertEq(arc.adapter.getHash(ARBITRUM_SEPOLIA, messageId), messageHash);
+        (, , uint32 required) = arc.adapter.sources(ARBITRUM_SEPOLIA_DOMAIN);
+        assertEq(required, 2000, "policy unchanged");
+
+        vm.expectRevert(bytes("Nonce already used"));
+        IMessageTransmitterV2(ARC_TRANSMITTER).receiveMessage(finalized, _attest(finalized));
+        _execute(arc, arb, message, messageId);
+    }
+
+    /// TA7, RA10.2: a message attested for another sender (here the reporter's address with a dirty high byte) comes
+    /// back from Circle's real code with the adapter's own error, nonce unused. Control: the real bytes, same nonce.
+    function test_UnauthorizedSenderThroughRealTransmitter() public {
+        (bytes memory sent, , bytes32 messageHash, uint256 messageId) = _send(arc, arb);
+        bytes32 nonce = keccak256("sender nonce");
+        bytes32 dirty = bytes32(uint256(uint160(address(arc.reporter))) | (uint256(1) << 255));
+        bytes memory forged = CCTPMessageV2.fill(_withSender(sent, dirty), nonce, 2000);
+        vm.expectRevert(abi.encodeWithSelector(CCTPAdapter.UnauthorizedCCTPReceive.selector, ARC_DOMAIN, dirty));
+        IMessageTransmitterV2(ARBITRUM_SEPOLIA_TRANSMITTER).receiveMessage(forged, _attest(forged));
+        assertEq(IMessageTransmitterV2(ARBITRUM_SEPOLIA_TRANSMITTER).usedNonces(nonce), 0);
+
+        bytes memory real = CCTPMessageV2.fill(sent, nonce, 2000);
+        assertTrue(IMessageTransmitterV2(ARBITRUM_SEPOLIA_TRANSMITTER).receiveMessage(real, _attest(real)));
+        assertEq(arb.adapter.getHash(ARC, messageId), messageHash);
+    }
+
+    // ---------- helpers ----------
+
+    function _deploy(
+        uint256 chainId,
+        address transmitter,
+        uint256 remoteChainId,
+        uint32 remoteDomain
+    ) internal returns (Side memory side) {
+        vm.chainId(chainId);
+        side.chainId = chainId;
+        side.transmitter = transmitter;
+        side.yaho = new Yaho();
+        side.gateway = new GatewayHarness(address(side.yaho));
+        side.reporter = new CCTPReporter(address(side.yaho), transmitter, 2000, governor, address(0));
+        side.adapter = new CCTPAdapter(transmitter, governor);
+        vm.startPrank(governor);
+        side.reporter.setDomainByChainId(remoteChainId, remoteDomain);
+        side.reporter.setDispatcher(address(side.gateway));
+        vm.stopPrank();
+    }
+
+    function _roundTrip(Side memory from, Side memory to, bytes32 nonce) internal {
+        (bytes memory sent, Message memory message, bytes32 messageHash, uint256 messageId) = _send(from, to);
+        bytes memory attested = CCTPMessageV2.fill(sent, nonce, 2000);
+        assertTrue(IMessageTransmitterV2(to.transmitter).receiveMessage(attested, _attest(attested)));
+        assertEq(IMessageTransmitterV2(to.transmitter).usedNonces(nonce), 1);
+        assertEq(to.adapter.getHash(from.chainId, messageId), messageHash);
+        assertEq(to.adapter.getHash(IMessageTransmitterV2(from.transmitter).localDomain(), messageId), bytes32(0));
+        _execute(to, from, message, messageId);
+    }
+
+    /// @dev Dispatches "ping" from `from` to `to` through the gateway and Yaho, and checks the real MessageSent.
+    function _send(
+        Side memory from,
+        Side memory to
+    ) internal returns (bytes memory sent, Message memory message, bytes32 messageHash, uint256 messageId) {
+        vm.chainId(from.chainId);
+        IHashiReporter[] memory r = new IHashiReporter[](1);
+        IHashiAdapter[] memory a = new IHashiAdapter[](1);
+        r[0] = IHashiReporter(address(from.reporter));
+        a[0] = IHashiAdapter(address(to.adapter));
+        address target = makeAddr("receiver");
+        message = Message(from.yaho.currentNonce(), to.chainId, 1, address(from.gateway), target, "ping", r, a);
+        messageHash = from.yaho.calculateMessageHash(message);
+        messageId = from.yaho.calculateMessageId(from.chainId, address(from.yaho), messageHash);
+
+        vm.recordLogs();
+        from.gateway.dispatch(to.chainId, 1, target, "ping", r, a);
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        uint256 found;
+        for (uint256 i = 0; i < logs.length; i++) {
+            if (
+                logs[i].emitter == from.transmitter && logs[i].topics[0] == IMessageTransmitterV2.MessageSent.selector
+            ) {
+                sent = abi.decode(logs[i].data, (bytes));
+                found++;
+            }
+        }
+        assertEq(found, 1, "one MessageSent from the real transmitter");
+
+        (CCTPMessageV2.Header memory h, bytes memory body) = CCTPMessageV2.decode(sent);
+        assertEq(h.version, 1);
+        assertEq(h.sourceDomain, IMessageTransmitterV2(from.transmitter).localDomain());
+        assertEq(h.destinationDomain, IMessageTransmitterV2(to.transmitter).localDomain());
+        assertEq(h.nonce, bytes32(0));
+        assertEq(h.sender, bytes32(uint256(uint160(address(from.reporter)))));
+        assertEq(h.recipient, bytes32(uint256(uint160(address(to.adapter)))));
+        assertEq(h.destinationCaller, bytes32(0));
+        assertEq(h.minFinalityThreshold, 2000);
+        assertEq(h.finalityThresholdExecuted, 0);
+        uint256[] memory ids = new uint256[](1);
+        bytes32[] memory hashes = new bytes32[](1);
+        ids[0] = messageId;
+        hashes[0] = messageHash;
+        assertEq(body, abi.encode(ids, hashes));
+        vm.chainId(to.chainId);
+    }
+
+    /// @dev Yaru on the destination executes the message the adapter vouched for.
+    function _execute(Side memory to, Side memory from, Message memory message, uint256 messageId) internal {
+        vm.chainId(to.chainId);
+        Yaru yaru = new Yaru(address(new Hashi()), address(from.yaho), from.chainId);
+        RecordingReceiver target = new RecordingReceiver();
+        vm.etch(message.receiver, address(target).code);
+        Message[] memory messages = new Message[](1);
+        messages[0] = message;
+        yaru.executeMessages(messages);
+        assertEq(RecordingReceiver(message.receiver).lastMessageId(), messageId);
+        assertEq(RecordingReceiver(message.receiver).lastSourceChainId(), from.chainId);
+        assertEq(RecordingReceiver(message.receiver).lastSender(), address(from.gateway));
+    }
+
+    /// @dev One 65-byte signature r | s | v over keccak256(message), no prefix (Attestable.sol:227-263).
+    function _attest(bytes memory message) internal view returns (bytes memory) {
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(attesterKey, keccak256(message));
+        return abi.encodePacked(r, s, v);
+    }
+
+    function _withSender(bytes memory message, bytes32 sender) internal pure returns (bytes memory copy) {
+        (CCTPMessageV2.Header memory h, bytes memory body) = CCTPMessageV2.decode(message);
+        h.sender = sender;
+        return CCTPMessageV2.format(h, body);
+    }
+
+    function _assertTransmitter(address transmitter, uint32 domain) internal view {
+        assertEq(IMessageTransmitterV2(transmitter).localDomain(), domain);
+        assertEq(IMessageTransmitterV2(transmitter).version(), 1);
+        assertEq(IMessageTransmitterV2(transmitter).maxMessageBodySize(), 8192);
+        assertEq(IMessageTransmitterV2(transmitter).usedNonces(bytes32(0)), 1);
+        assertEq(IMessageTransmitterV2Admin(transmitter).signatureThreshold(), 1);
+        assertEq(IMessageTransmitterV2Admin(transmitter).getNumEnabledAttesters(), 1);
+        assertTrue(IMessageTransmitterV2Admin(transmitter).isEnabledAttester(vm.addr(attesterKey)));
+    }
+}
