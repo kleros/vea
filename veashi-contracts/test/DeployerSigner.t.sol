@@ -90,12 +90,17 @@ contract DeployerSignerTest is Test {
         assertEq(sender, keyAddress, "key only: broadcast sender");
         assertTrue(_hasWallet(keyAddress), "key only: the broadcast loaded DEPLOYER_KEY as its wallet");
 
-        // Both set and equal: accepted, the raw key branch (the sender is checked, as above).
-        _signer(keyHex, vm.toString(keyAddress));
+        // Both set and equal: accepted, the raw key branch (the sender is checked, as above). A second key, not used
+        // before, so its wallet shows this case's own branch: the first key's wallet is already loaded.
+        (address key2Address, uint256 key2) = makeAddrAndKey("deployer2");
+        _signer(vm.toString(bytes32(key2)), vm.toString(key2Address));
         assertTrue(helper.rawKeySigns(), "both equal: the raw key branch");
-        assertEq(helper.deployer(), keyAddress, "both equal");
+        assertEq(helper.deployer(), key2Address, "both equal");
+        assertFalse(_hasWallet(key2Address), "both equal: no wallet before the broadcast");
         (deployer, sender) = helper.broadcastSender(probe);
-        assertEq(sender, keyAddress, "both equal: broadcast sender");
+        assertEq(deployer, key2Address, "both equal: deployer");
+        assertEq(sender, key2Address, "both equal: broadcast sender");
+        assertTrue(_hasWallet(key2Address), "both equal: the broadcast loaded DEPLOYER_KEY as its wallet");
 
         // Both set and different: refused before any broadcast starts.
         _signer(keyHex, vm.toString(other));
