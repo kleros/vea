@@ -439,21 +439,22 @@ for tool in "${TOOLS[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || { echo "❌ $tool not found on PATH"; exit 1; }
 done
 
-# The shell env if set, else the single KEY= line of .env (export, quotes, CR and inline comments stripped).
-# .env is never sourced. A missing file or key gives an empty string. A key set twice is refused: forge's dotenv
-# keeps the first line, a sourced .env keeps the last.
+# The shell env if set, else the single KEY= (or KEY =) line of .env (export, quotes, CR and inline comments
+# stripped), every form the line check above accepts and forge loads. .env is never sourced. A missing file or key
+# gives an empty string. A key set twice, in either spelling, is refused: forge's dotenv keeps the first line, a
+# sourced .env keeps the last.
 _env_get() {
   local k="$1" n
   if [[ -n "${!k:-}" ]]; then
     printf '%s' "${!k}"
     return 0
   fi
-  n="$(grep -cE "^[[:space:]]*(export[[:space:]]+)?${k}=" "$ROOT/.env" 2>/dev/null || true)"
+  n="$(grep -cE "^[[:space:]]*(export[[:space:]]+)?${k}[[:space:]]*=" "$ROOT/.env" 2>/dev/null || true)"
   if ((${n:-0} > 1)); then
     echo "❌ $k is set $n times in .env: keep one line" >&2
     return 1
   fi
-  { grep -E "^[[:space:]]*(export[[:space:]]+)?${k}=" "$ROOT/.env" 2>/dev/null || true; } |
+  { grep -E "^[[:space:]]*(export[[:space:]]+)?${k}[[:space:]]*=" "$ROOT/.env" 2>/dev/null || true; } |
     head -n 1 | cut -d= -f2- |
     sed -E 's/\r$//; s/^[[:space:]]+//; s/^#.*$//; s/[[:space:]]+#.*$//; s/[[:space:]]+$//; s/^"(.*)"$/\1/; s/^'"'"'(.*)'"'"'$/\1/'
 }
