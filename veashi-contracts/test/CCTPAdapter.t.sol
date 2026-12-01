@@ -248,7 +248,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// TA2 (e), T1: two sources registered at once and left fixed, X (domain 3, Arbitrum, cctpReporter) and Y (domain
+    /// TA2 (e): two sources registered at once and left fixed, X (domain 3, Arbitrum, cctpReporter) and Y (domain
     /// 2, Optimism, opReporter), Y registered last. On each route X's reporter is refused from Y and Y's reporter from
     /// X; then, with no setter call in between, X from X and Y from Y are each stored under their own chain id only.
     /// Each control reuses the refused delivery's nonce with only the domain corrected.
@@ -319,7 +319,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         _send(lower, abi.encodeWithSelector(CCTPAdapter.FinalityTooLow.selector, 999, 1000));
     }
 
-    /// TA2 (f), T6: two sources with different thresholds at once, X (Arbitrum) at 2000 and Y (Optimism) at 1000,
+    /// TA2 (f): two sources with different thresholds at once, X (Arbitrum) at 2000 and Y (Optimism) at 1000,
     /// registered in that order and left fixed. At 1000, X is refused `FinalityTooLow(1000, 2000)` on both handlers
     /// and through the transmitter while Y is stored; then X's same nonce is accepted at 2000.
     function test_EachSourceKeepsItsOwnThreshold() public {
