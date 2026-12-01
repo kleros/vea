@@ -63,6 +63,12 @@ ADAPTER_GAS_MULT=""
 REPORTER_PRIORITY_FEE=""
 ADAPTER_PRIORITY_FEE=""
 
+# Max fee per gas per side, in wei; empty: forge's own, 2 x base fee + its tip estimate (not the tip given above). The
+# node wants gas limit x max fee up front for each transaction, so a skewed estimate raises the balance a step needs.
+# With a value, every broadcasting forge call on that side gets --with-gas-price.
+REPORTER_MAX_FEE=""
+ADAPTER_MAX_FEE=""
+
 # Chains known to need a raised multiplier, by chain id.
 # Must equal the chains _isRepricedChain() accepts in script/helpers/DestinationGas.sol (today TEMPO_CHAIN_ID = 4217):
 # keep both in sync.
@@ -99,6 +105,9 @@ Options:
   --reporter-priority-gas-price <wei>   tip of every broadcast on that side (decimal wei); default: forge's
   --adapter-priority-gas-price <wei>    estimate from the fee history, which a few high bidders can skew on a
                                         quiet chain, so that every transaction pays their tip
+  --reporter-max-fee-per-gas <wei>      max fee of every broadcast on that side (decimal wei); default: forge's,
+  --adapter-max-fee-per-gas <wei>       2 x base fee + its tip estimate. Each transaction needs gas limit x max
+                                        fee up front; forge refuses a tip above the max fee
   --no-verify                           skip forge verify-contract (always off on 31337/1337)
 REPORTER_CHAIN_ID and ADAPTER_CHAIN_ID come from the shell or .env and must match the RPCs.
 Never pass a key, password or mnemonic as an argument: --private-key, --password, --mnemonic and -i are refused.
@@ -181,6 +190,16 @@ while [[ $# -gt 0 ]]; do
     --adapter-priority-gas-price)
       _signer_value --adapter-priority-gas-price "a tip in wei" "${@:2}" || exit 1
       ADAPTER_PRIORITY_FEE="$2"
+      shift 2
+      ;;
+    --reporter-max-fee-per-gas)
+      _signer_value --reporter-max-fee-per-gas "a max fee in wei" "${@:2}" || exit 1
+      REPORTER_MAX_FEE="$2"
+      shift 2
+      ;;
+    --adapter-max-fee-per-gas)
+      _signer_value --adapter-max-fee-per-gas "a max fee in wei" "${@:2}" || exit 1
+      ADAPTER_MAX_FEE="$2"
       shift 2
       ;;
     --hashi) USE_HASHI=true; shift ;;
@@ -266,9 +285,10 @@ for v in "$REPORTER_GAS_MULT" "$ADAPTER_GAS_MULT"; do
     echo "⚠️  gas multiplier $v is below 100: forge will set gas limits under its own estimate"
   fi
 done
-# A tip is decimal wei (no unit, no hex, at most 30 digits). The value is never printed: a secret typed in the wrong
-# place would be.
-for pair in "--reporter-priority-gas-price:$REPORTER_PRIORITY_FEE" "--adapter-priority-gas-price:$ADAPTER_PRIORITY_FEE"; do
+# A tip or a max fee is decimal wei (no unit, no hex, at most 30 digits). The value is never printed: a secret typed in
+# the wrong place would be.
+for pair in "--reporter-priority-gas-price:$REPORTER_PRIORITY_FEE" "--adapter-priority-gas-price:$ADAPTER_PRIORITY_FEE" \
+  "--reporter-max-fee-per-gas:$REPORTER_MAX_FEE" "--adapter-max-fee-per-gas:$ADAPTER_MAX_FEE"; do
   v="${pair#*:}"
   if [[ -n "$v" && ! "$v" =~ ^(0|[1-9][0-9]{0,29})$ ]]; then
     echo "❌ ${pair%%:*} must be a decimal wei amount: digits only, no unit or 0x (value not shown)"
@@ -704,6 +724,9 @@ ADAPTER_GAS_FLAG=()
 # The tip rides in the same per-side arrays: only run_step's broadcasting forge call uses them.
 [[ -n "$REPORTER_PRIORITY_FEE" ]] && REPORTER_GAS_FLAG+=(--priority-gas-price "$REPORTER_PRIORITY_FEE")
 [[ -n "$ADAPTER_PRIORITY_FEE" ]] && ADAPTER_GAS_FLAG+=(--priority-gas-price "$ADAPTER_PRIORITY_FEE")
+# So does the max fee (forge: --with-gas-price is maxFeePerGas on EIP-1559 chains).
+[[ -n "$REPORTER_MAX_FEE" ]] && REPORTER_GAS_FLAG+=(--with-gas-price "$REPORTER_MAX_FEE")
+[[ -n "$ADAPTER_MAX_FEE" ]] && ADAPTER_GAS_FLAG+=(--with-gas-price "$ADAPTER_MAX_FEE")
 
 echo "🚀 Chain pair ${REPORTER_ID} -> ${ADAPTER_ID} (route file $ROUTE_FILE)"
 echo "  Reporter chain: $REPORTER_CHAIN"
@@ -712,6 +735,8 @@ echo "  Reporter gas multiplier: ${REPORTER_GAS_MULT:-default(130)}"
 echo "  Adapter gas multiplier:  ${ADAPTER_GAS_MULT:-default(130)}"
 echo "  Reporter priority fee: ${REPORTER_PRIORITY_FEE:-estimated by forge}${REPORTER_PRIORITY_FEE:+ wei}"
 echo "  Adapter priority fee:  ${ADAPTER_PRIORITY_FEE:-estimated by forge}${ADAPTER_PRIORITY_FEE:+ wei}"
+echo "  Reporter max fee: ${REPORTER_MAX_FEE:-set by forge (2 x base fee + its tip estimate)}${REPORTER_MAX_FEE:+ wei}"
+echo "  Adapter max fee:  ${ADAPTER_MAX_FEE:-set by forge (2 x base fee + its tip estimate)}${ADAPTER_MAX_FEE:+ wei}"
 echo "  Signer:   $SIGNER_DESC"
 echo "  Deployer: $DEPLOYER_DESC"
 
