@@ -40,7 +40,7 @@ Every route must keep one invariant: the gateway's Yaho, every reporter's `YAHO(
 
 ### Runbook
 
-1. Copy `.env.example` to `.env` and fill one route. The example is Arbitrum One (42161) -> Story (1514): only the values verified for it are filled, every other key is blank. A blank key counts as unset, and a script that needs it fails and names it. For the deployer, set `DEPLOYER_KEY` (a raw key), or `DEPLOYER_ADDRESS` with an empty `DEPLOYER_KEY` to sign with a keystore ([Signing](#signing)). Set each key once: forge keeps the first line of a key set twice, and deploy-route.sh refuses a `.env` that sets a key it reads itself (`REPORTER_CHAIN_ID`, `ADAPTER_CHAIN_ID`, and `VEA_INBOX` / `VEA_OUTBOX` with `--vea`) more than once. A value exported in the shell wins over `.env`. If `broadcast/<REPORTER_CHAIN_ID>-<ADAPTER_CHAIN_ID>.json` exists without `stateVersion` (the example pair 42161-1514 has one), every script refuses the pair: archive that file first, as [Route state](#route-state) describes.
+1. Copy `.env.example` to `.env` and fill one route. The example is Arbitrum One (42161) -> Story (1514): only the values verified for it are filled, every other key is blank. A blank key counts as unset, and a script that needs it fails and names it. For the deployer, set `DEPLOYER_KEY` (a raw key), or `DEPLOYER_ADDRESS` with an empty `DEPLOYER_KEY` to sign with a keystore ([Signing](#signing)). Set each key once: forge keeps the first line of a key set twice, and deploy-route.sh refuses a `.env` that sets a key it reads itself more than once (`REPORTER_CHAIN_ID`, `ADAPTER_CHAIN_ID`, `DEPLOYER_ADDRESS`, `VEA_INBOX` / `VEA_OUTBOX` with `--vea`, and with `--cctp` or `--check-cctp` the five CCTP keys and `DISPATCHER_ADDRESS`). Every line must be blank, a `#` comment, or one `[export ]KEY=VALUE` whose value is empty, one token without spaces, quotes, backslashes or `$`, or one quoted string, optionally followed by ` # comment`: forge stops loading `.env` at the first line it cannot parse (forge 1.8.1 without a warning), and every key below that line would be unset for it, so deploy-route.sh refuses any other line before it reads `.env`, naming the line number, never the content. A value exported in the shell wins over `.env`, for forge a blank one too (it hides the `.env` value); deploy-route.sh refuses a CCTP key exported blank. If `broadcast/<REPORTER_CHAIN_ID>-<ADAPTER_CHAIN_ID>.json` exists without `stateVersion` (the example pair 42161-1514 has one), every script refuses the pair: archive that file first, as [Route state](#route-state) describes.
 
 2. Deploy Hashi and the bridges. Pass `--hashi` plus one flag per bridge (`--lz`, `--vea`, `--ccip`, `--debridge`, `--axelar`, `--cctp`):
 
@@ -101,9 +101,9 @@ deploy-route.sh has four signing modes. Pass at most one signer flag:
 - Before any forge call, in every mode (also `--set-dispatcher` and `--handover`), the script checks the signer. With `--account` or `--keystore`, `cast wallet address` must equal `DEPLOYER_ADDRESS`. With `--unlocked`, both RPCs must answer `anvil_nodeInfo`. With no flag, `DEPLOYER_KEY` must be set and not blank, and is never read by the script itself. This check matters: forge refuses a wallet that does not hold `DEPLOYER_ADDRESS` (`No associated wallet`) only after the step's script body has written the route file.
 - In the keystore and unlocked modes the script exports `DEPLOYER_ADDRESS` and a blank `DEPLOYER_KEY` for forge (a blank shell value hides a key in `.env`), and refuses a non-empty `DEPLOYER_KEY` in the shell or `.env`.
 - `--password-file` makes a run unattended. Without it, `cast wallet address` and then every broadcasting step prompt for the password, which needs a terminal. The keystore and the password file are passed as paths, and a relative path is taken from the directory you run the script from. `--keystore` takes the keystore file, not its folder.
-- `--unlocked` is for rehearsals on local anvil forks. It adds `--no-storage-caching` to every forge script call (a fork keeps the real chain id, and forge would otherwise read cached state, for example a balance from before `anvil_setBalance`), and turns verification off.
+- `--unlocked` is for rehearsals on local anvil forks, and turns verification off. On a chain whose RPC answers `anvil_nodeInfo` (a local anvil node or fork), every forge script call gets `--no-storage-caching`, in every signing mode: a fork keeps the real chain id, and forge would otherwise read cached state, for example a balance from before `anvil_setBalance`. `--unlocked` requires both RPCs to answer; in the other modes a chain whose RPC does not answer is taken as a real one.
 - Refused, naming the flag or variable and never its value: `--private-key`, `--password` (use `--password-file`), `--mnemonic`, `-i` / `--interactive`; shell tracing (`bash -x`); in the shell or `.env`, any `ETH_*`, `FOUNDRY_*` (except `FOUNDRY_PROFILE`), `DAPP_*` or `TEMPO_*` variable, and `CHAIN`, `VERIFIER_URL`, `VERIFIER_API_KEY`, `RUST_LOG`. forge and cast read those as wallet, sender, chain, verifier, config or log settings, so the account checked here and the signer could differ.
-- The banner names the signing mode and the deployer address (paths only, never a password). In raw-key mode without `DEPLOYER_ADDRESS` the script cannot show the address without reading the key: the preflight logs it (`deployer (every step signs as it)`).
+- The banner names the signing mode and the deployer address (paths only, never a password). In raw-key mode without `DEPLOYER_ADDRESS` the script cannot show the address without reading the key: the preflight logs it (`deployer (every step signs as it)`), and so does `--set-dispatcher`, which runs no preflight (`deployer (signs every transaction of this step)`).
 
 ```shell
 $ ./script/deploy-route.sh --reporter-chain "$REPORTER_RPC" --adapter-chain "$ADAPTER_RPC" \
@@ -115,6 +115,7 @@ $ ./script/deploy-route.sh --reporter-chain "$REPORTER_RPC" --adapter-chain "$AD
 Before the first transaction, deploy-route.sh simulates `script/route/Preflight.s.sol` on both chains for the selected bridges (it passes them in `ROUTE_BRIDGES`). Both chains always run, and a missing or wrong value on either stops the run before anything is sent. The preflight:
 
 - refuses the selected bridges that already have a reporter or adapter in the route file, listing all of them in one message;
+- requires code at every reporter (reporter side) or adapter (adapter side) the route file already records, of any bridge, and refuses one address recorded under two keys of the same side (Yaho with the reporters; Hashi and Yaru with the adapters). A route file that a fork rehearsal left under the live chain pair's name fails here. The same address on both chains is allowed;
 - reads every input of every selected bridge and calls the bridge contracts on each chain: code at each address (an EOA with an EIP-7702 delegation is not a contract), endpoint ids, gate chain ids, lane support, libraries, the LayerZero config file;
 - checks each CCIP selector on its own chain: `CCIP_REPORTER_CHAIN_SELECTOR` against the reporter router's on-ramp to the adapter chain, and `CCIP_ADAPTER_CHAIN_SELECTOR` against the adapter router's live off-ramp from the reporter chain. It logs every off-ramp the router lists for that source and takes an `OffRamp` (1.6 or later) that has the source enabled for that router; a lane with only legacy `EVM2EVMOffRamp`s passes with a `WARNING`, and a listed `OffRamp` with the source disabled or bound to another router fails;
 - has `LZ_EXECUTOR` quote `lzReceive` gas to `LZ_ADAPTER_EID`, so a DVN or any other contract that is not an executor for that pathway fails, with the send library's default executor named;
@@ -122,7 +123,7 @@ Before the first transaction, deploy-route.sh simulates `script/route/Preflight.
 - refuses a Vea ArbToEth inbox whose `veaOutboxArbToEth()` is not `VEA_OUTBOX`;
 - checks each CCTP transmitter on its own chain: code, `localDomain()` equal to that side's domain key (`CCTP_REPORTER_DOMAIN` / `CCTP_ADAPTER_DOMAIN`), `version()` 1 and `maxMessageBodySize()` of at least 192 bytes (one message); and that the two domains differ and `CCTP_MIN_FINALITY_THRESHOLD` is 1000 or 2000;
 - logs the deployer (`DEPLOYER_ADDRESS`, else the `DEPLOYER_KEY` address) and refuses a `DEPLOYER_ADDRESS` that is zero or not the address of a set `DEPLOYER_KEY`;
-- checks that `KEEPER_ADDRESS` is not zero (and logs when the keeper is the deployer);
+- checks that `KEEPER_ADDRESS` is not zero (and, when a paid bridge is selected, logs that the keeper is the deployer);
 - checks that a set `DISPATCHER_ADDRESS` is a `VouchedDispatcher` on the route's Yaho, and refuses a set `DISPATCHER_ADDRESS` when `--hashi` deploys a new Yaho (no Yaho yet, or `FORCE_NEW_HASHI`; the gateway cannot exist yet);
 - when `--hashi` is not passed, requires the route's Yaho (route file or `YAHO_ADDRESS`) and the route's Yaru (route file or `YARU_ADDRESS`), with Yaru's `YAHO()` equal to that Yaho and `SOURCE_CHAIN_ID()` equal to `REPORTER_CHAIN_ID`;
 - logs one OK line per bridge and side.
@@ -149,17 +150,27 @@ Each route has one file, `broadcast/<REPORTER_CHAIN_ID>-<ADAPTER_CHAIN_ID>.json`
 
 deploy-route.sh broadcasts one step at a time (one `forge script ... --broadcast --slow` per step). When a step fails or is interrupted (Ctrl-C, a kill, or a hangup: a closed terminal or a dropped SSH session counts as an interruption):
 
-- The route file is restored to its content before that step. Restoring it does not undo transactions: deploy-route.sh prints how many of the step's transactions were sent and mined, and the receipts. In `broadcast/<Script>.s.sol/<chainId>/run-latest.json`, `.receipts` lists the mined transactions; a `.transactions` entry whose `hash` is null was never sent. A transaction that was sent but has no receipt yet can still be mined after the run stops: the wrapper lists those hashes with their type, so check each with `cast tx <hash> blockNumber` before rerunning the step (empty means still pending, a block number means mined, "not found" means dropped; `cast receipt` waits until the transaction is mined). A mined CREATE is an orphan contract. When the step sent nothing, the wrapper says so instead.
+- The route file is restored to its content before that step. Restoring it does not undo transactions: deploy-route.sh prints how many of the step's transactions were sent and mined, and the receipts. In `broadcast/<Script>.s.sol/<chainId>/run-latest.json`, `.receipts` lists the mined transactions; a `.transactions` entry whose `hash` is null was never sent. A transaction that was sent but has no receipt yet can still be mined after the run stops: the wrapper lists those hashes with their type, so check each with `cast tx <hash> blockNumber` before rerunning the step (empty means still pending, a block number means mined, "not found" means dropped; `cast receipt` waits until the transaction is mined). A mined CREATE is an orphan contract. The wrapper says the step sent nothing only when the run file lists no sent transaction and the deployer's nonce on that chain did not move. Otherwise it says the submission status is UNKNOWN and prints the deployer's nonce before the step, its latest and pending nonce now, and the CREATE address of each new nonce: before any retry, check those addresses with `cast code`.
 - If the signal reached only deploy-route.sh (a `kill` of its pid, or a hangup when it is the session leader, as with `ssh -t host ./script/deploy-route.sh`) and forge went on to finish the step, the route file keeps that step's result and the run stops: finish the remaining steps with the commands below.
 - A contract the failed step mined is not in the route file. Rerunning the step deploys a new one and leaves the mined one unused.
+- A failed CCTP step whose CREATE was mined: adopt that contract instead of rerunning the step, or a second one is deployed while the first stays configured but unrecorded. The failure text names the route-file key (`cctpReporter` or `cctpAdapter`) and the mined address, and lists the step's calls that were not mined. Check the address with `cast code`, add the key to the route file by hand, and once the step's pending transactions are settled, send as the deployer only the listed calls (`cast send`, signer flags as in [Signing](#signing)). After an adopted reporter, run the CCTP adapter step below. Then check the pair with `--check-cctp` ([CCTP](#cctp)).
 - A reporter mined by a failed CCIP, deBridge or Axelar step may already hold its funding: the funding transfer is the step's last transaction, listed in run-latest.json. The route file does not record that reporter, so the handover never moves it and the deployer stays its governor. Withdraw its balance to the keeper: `cast send <orphan> "withdrawNative(uint256)" $(cast balance <orphan> --rpc-url "$REPORTER_RPC") --rpc-url "$REPORTER_RPC" --private-key <deployer or keeper key>` (or `--account <keystore>` / `--ledger` in place of `--private-key`; cast does not read `DEPLOYER_KEY`).
 - Never finish a step with `forge script --resume`, with or without `--broadcast`, even when forge suggests it after a dropped transaction. forge re-runs the script body at the deployer's current nonce, so the route file gets addresses no contract occupies: with `--broadcast` it writes them, and a bare `--resume` writes nothing and prints no script output, so nothing warns that the key is missing. Rerun the step instead. If you did resume, put back your copy of the route file from before the resume and add the key by hand from the CREATE's `contractAddress` in `broadcast/<Script>.s.sol/<chainId>/run-latest.json`, then check it with `cast code`.
 - A deploy step refuses when its contract is already in the route file, and the preflight refuses the selected bridges that have a reporter or adapter in the route file, listing all of them in one message (`--hashi` is not refused: it reuses what is recorded). So rerun deploy-route.sh only with the bridges that have no contract recorded yet, and finish a half-deployed bridge with the commands below, from the step that failed.
 - Finish a failed Hashi step with its command below or a rerun that includes `--hashi`, never a bridge-only rerun: without `--hashi` the preflight refuses a route that has no Yaru serving its Yaho. After a failed `FORCE_NEW_HASHI` run (the new Yaho is recorded, the Yaru step failed), export `FORCE_NEW_HASHI=true` again for that rerun, or run the DeployYaru command of [Replacing Yaho and Yaru](#replacing-yaho-and-yaru-force_new_hashi): a plain rerun refuses the old Yaru.
 
-The per-step commands are the ones deploy-route.sh runs. They read the same `.env`. Run them in this order within a bridge. On a repriced chain (Tempo, 4217) add `--gas-estimate-multiplier 1200`. Drop `--broadcast` to simulate a step first.
+The per-step commands are the ones deploy-route.sh runs. They read the same `.env`. Run them in this order within a bridge. On a repriced chain (Tempo, 4217) add `--gas-estimate-multiplier 1200`, and on an anvil node `--no-storage-caching` to every line. Drop `"${SIGNER[@]}" --broadcast` to simulate a step first.
 
-As written, each `--broadcast` line signs with `DEPLOYER_KEY`. To sign with a keystore ([Signing](#signing)), set `DEPLOYER_ADDRESS`, keep `DEPLOYER_KEY` empty in the shell and `.env`, check that `cast wallet address --keystore <file> --password-file <file>` prints `DEPLOYER_ADDRESS`, and add the same `--keystore <file> --password-file <file>` (or `--account <name> --password-file <file>`) to each `--broadcast` line, and only to those: simulations and `check()` need no signer. On an anvil fork with the deployer impersonated, add `--unlocked --no-storage-caching` instead, and `--no-storage-caching` to the simulations too.
+Define the signer arguments once, for the mode you sign in ([Signing](#signing)). Each `--broadcast` line carries them as `"${SIGNER[@]}"`; simulations, `check()` and verification never get them:
+
+```shell
+$ SIGNER=()                                                                            # raw key: DEPLOYER_KEY signs
+$ SIGNER=(--keystore "$HOME/keys/deployer" --password-file "$HOME/keys/deployer.pass")  # keystore file
+$ SIGNER=(--account deployer --password-file "$HOME/keys/deployer.pass")                # keystore account
+$ SIGNER=(--unlocked)                                                                  # anvil fork, deployer impersonated
+```
+
+A step run by hand signs with `DEPLOYER_KEY` whenever it is set, in the shell or `.env`, whatever wallet flag `SIGNER` holds: for any other mode, empty `DEPLOYER_KEY` in both first and set `DEPLOYER_ADDRESS`. With a keystore, check that `cast wallet address "${SIGNER[@]}"` prints `DEPLOYER_ADDRESS`.
 
 A step run by hand has no backup and restore: the script writes the route file before forge sends its transactions. Copy the route file before each step and put the copy back if forge fails (and never add `--resume`, see above). That includes forge's `No associated wallet` refusal, when the wallet passed does not hold `DEPLOYER_ADDRESS`: forge refuses only after the script body ran.
 
@@ -167,75 +178,69 @@ A step run by hand has no backup and restore: the script writes the route file b
 $ cp broadcast/42161-1514.json /tmp/42161-1514.json.bak
 ```
 
-For example, the Axelar reporter step with a keystore:
-
-```shell
-$ forge script script/axelar/DeployAxelarReporter.s.sol:DeployAxelarReporter --via-ir --rpc-url "$REPORTER_RPC" --keystore "$HOME/keys/deployer" --password-file "$HOME/keys/deployer.pass" --broadcast --slow
-```
-
 Hashi:
 
 ```shell
-$ forge script script/hashi/DeployYaho.s.sol:DeployYaho --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
-$ forge script script/hashi/DeployYaru.s.sol:DeployYaru --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
+$ forge script script/hashi/DeployYaho.s.sol:DeployYaho --via-ir --rpc-url "$REPORTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ forge script script/hashi/DeployYaru.s.sol:DeployYaru --via-ir --rpc-url "$ADAPTER_RPC" "${SIGNER[@]}" --broadcast --slow
 ```
 
 LayerZero (ConfigureLZReporter only sends the calls whose value differs, so it can be rerun):
 
 ```shell
-$ forge script script/layerZero/DeployLZReporter.s.sol:DeployLZReporter --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
-$ forge script script/layerZero/DeployLZAdapter.s.sol:DeployLZAdapter --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
-$ forge script script/layerZero/ConfigureLZReporter.s.sol:ConfigureLZReporter --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
+$ forge script script/layerZero/DeployLZReporter.s.sol:DeployLZReporter --via-ir --rpc-url "$REPORTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ forge script script/layerZero/DeployLZAdapter.s.sol:DeployLZAdapter --via-ir --rpc-url "$ADAPTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ forge script script/layerZero/ConfigureLZReporter.s.sol:ConfigureLZReporter --via-ir --rpc-url "$REPORTER_RPC" "${SIGNER[@]}" --broadcast --slow
 ```
 
 Vea (the adapter comes first; SetupVeaAdapter skips when it is already set):
 
 ```shell
-$ forge script script/vea/DeployVeaAdapter.s.sol:DeployVeaAdapter --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
-$ forge script script/vea/DeployVeaReporter.s.sol:DeployVeaReporter --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
-$ forge script script/vea/DeployVeaAdapter.s.sol:SetupVeaAdapter --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
+$ forge script script/vea/DeployVeaAdapter.s.sol:DeployVeaAdapter --via-ir --rpc-url "$ADAPTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ forge script script/vea/DeployVeaReporter.s.sol:DeployVeaReporter --via-ir --rpc-url "$REPORTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ forge script script/vea/DeployVeaAdapter.s.sol:SetupVeaAdapter --via-ir --rpc-url "$ADAPTER_RPC" "${SIGNER[@]}" --broadcast --slow
 ```
 
 CCIP:
 
 ```shell
-$ forge script script/ccip/DeployCCIPReporter.s.sol:DeployCCIPReporter --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
-$ forge script script/ccip/DeployCCIPAdapter.s.sol:DeployCCIPAdapter --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
+$ forge script script/ccip/DeployCCIPReporter.s.sol:DeployCCIPReporter --via-ir --rpc-url "$REPORTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ forge script script/ccip/DeployCCIPAdapter.s.sol:DeployCCIPAdapter --via-ir --rpc-url "$ADAPTER_RPC" "${SIGNER[@]}" --broadcast --slow
 ```
 
 deBridge:
 
 ```shell
-$ forge script script/deBridge/DeployDeBridgeReporter.s.sol:DeployDeBridgeReporter --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
-$ forge script script/deBridge/DeployDeBridgeAdapter.s.sol:DeployDeBridgeAdapter --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
+$ forge script script/deBridge/DeployDeBridgeReporter.s.sol:DeployDeBridgeReporter --via-ir --rpc-url "$REPORTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ forge script script/deBridge/DeployDeBridgeAdapter.s.sol:DeployDeBridgeAdapter --via-ir --rpc-url "$ADAPTER_RPC" "${SIGNER[@]}" --broadcast --slow
 ```
 
 Axelar:
 
 ```shell
-$ forge script script/axelar/DeployAxelarReporter.s.sol:DeployAxelarReporter --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
-$ forge script script/axelar/DeployAxelarAdapter.s.sol:DeployAxelarAdapter --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
+$ forge script script/axelar/DeployAxelarReporter.s.sol:DeployAxelarReporter --via-ir --rpc-url "$REPORTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ forge script script/axelar/DeployAxelarAdapter.s.sol:DeployAxelarAdapter --via-ir --rpc-url "$ADAPTER_RPC" "${SIGNER[@]}" --broadcast --slow
 ```
 
-CCTP (the reporter first, the adapter trusts it; deploy-route.sh then checks the pair across both chains, see [CCTP](#cctp), and a hand run checks it with the same reads):
+CCTP (the reporter first, the adapter trusts it), then the pair check across both chains that deploy-route.sh makes after the adapter step ([CCTP](#cctp)). `--check-cctp` makes it alone: no signer, no forge, nothing sent:
 
 ```shell
-$ forge script script/cctp/DeployCCTPReporter.s.sol:DeployCCTPReporter --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
-$ forge script script/cctp/DeployCCTPAdapter.s.sol:DeployCCTPAdapter --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
-$ cast call --rpc-url "$REPORTER_RPC" <cctpReporter> "domains(uint256)(uint32,bool)" "$ADAPTER_CHAIN_ID"
-$ cast call --rpc-url "$REPORTER_RPC" <cctpReporter> "minFinalityThreshold()(uint32)"
-$ cast call --rpc-url "$ADAPTER_RPC" <cctpAdapter> "sources(uint32)(uint256,bytes32,uint32)" "$CCTP_REPORTER_DOMAIN"
+$ forge script script/cctp/DeployCCTPReporter.s.sol:DeployCCTPReporter --via-ir --rpc-url "$REPORTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ forge script script/cctp/DeployCCTPAdapter.s.sol:DeployCCTPAdapter --via-ir --rpc-url "$ADAPTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ ./script/deploy-route.sh --reporter-chain "$REPORTER_RPC" --adapter-chain "$ADAPTER_RPC" --check-cctp
 ```
 
-Dispatcher and handover, with the env of steps 4 and 6. Simulate HandOver on both chains before either broadcast, as deploy-route.sh does, and stop if either fails: the reporter-side run cannot see a refusal on the adapter side. Each `check()` is read-only: a governor signer can run it with `DEPLOYER_ADDRESS` set in place of `DEPLOYER_KEY`. With both set, every script refuses, before any transaction, a `DEPLOYER_ADDRESS` that is not the address of `DEPLOYER_KEY`. With a keystore, add its flags to the `--broadcast` lines only, as above. HandOver's `check()` needs the same `GOVERNOR_ADDRESS` / `REPORTER_GOVERNOR_ADDRESS` / `ADAPTER_GOVERNOR_ADDRESS` and `DISPATCHER_ADDRESS` / `DISPATCHER_YAHO` as the handover.
+[CCTP](#cctp) lists its reads. By hand each is one `cast call`, with the values from `.env` and the route file in place of the placeholders, for example `cast call --rpc-url "$REPORTER_RPC" <cctpReporter> "domains(uint256)(uint32,bool)" <ADAPTER_CHAIN_ID>` and `cast call --rpc-url "$ADAPTER_RPC" <cctpAdapter> "sources(uint32)(uint256,bytes32,uint32)" <CCTP_REPORTER_DOMAIN>`.
+
+Dispatcher and handover, with the env of steps 4 and 6. Simulate HandOver on both chains before either broadcast, as deploy-route.sh does, and stop if either fails: the reporter-side run cannot see a refusal on the adapter side. Each `check()` is read-only: a governor signer can run it with `DEPLOYER_ADDRESS` set in place of `DEPLOYER_KEY`. With both set, every script refuses, before any transaction, a `DEPLOYER_ADDRESS` that is not the address of `DEPLOYER_KEY`. The `--broadcast` lines carry `"${SIGNER[@]}"`, as above. HandOver's `check()` needs the same `GOVERNOR_ADDRESS` / `REPORTER_GOVERNOR_ADDRESS` / `ADAPTER_GOVERNOR_ADDRESS` and `DISPATCHER_ADDRESS` / `DISPATCHER_YAHO` as the handover.
 
 ```shell
-$ forge script script/route/SetDispatcher.s.sol:SetDispatcher --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
+$ forge script script/route/SetDispatcher.s.sol:SetDispatcher --via-ir --rpc-url "$REPORTER_RPC" "${SIGNER[@]}" --broadcast --slow
 $ forge script script/route/SetDispatcher.s.sol:SetDispatcher --via-ir --rpc-url "$REPORTER_RPC" --sig "check()"
 $ forge script script/route/HandOver.s.sol:HandOver --via-ir --rpc-url "$REPORTER_RPC"
 $ forge script script/route/HandOver.s.sol:HandOver --via-ir --rpc-url "$ADAPTER_RPC"
-$ forge script script/route/HandOver.s.sol:HandOver --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
-$ forge script script/route/HandOver.s.sol:HandOver --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
+$ forge script script/route/HandOver.s.sol:HandOver --via-ir --rpc-url "$REPORTER_RPC" "${SIGNER[@]}" --broadcast --slow
+$ forge script script/route/HandOver.s.sol:HandOver --via-ir --rpc-url "$ADAPTER_RPC" "${SIGNER[@]}" --broadcast --slow
 $ forge script script/route/HandOver.s.sol:HandOver --via-ir --rpc-url "$REPORTER_RPC" --sig "check()"
 $ forge script script/route/HandOver.s.sol:HandOver --via-ir --rpc-url "$ADAPTER_RPC" --sig "check()"
 ```
@@ -252,10 +257,10 @@ DeployYaho and DeployYaru reuse the route's Yaho and Yaru (`YAHO_ADDRESS` / `YAR
 
 `FORCE_NEW_HASHI=true` deploys new ones and replaces them in the route file. It is refused while `YAHO_ADDRESS` or `YARU_ADDRESS` is set, and while the route file holds any reporter, adapter, switch or lightbulb: those point at the current Yaho and Yaru, so replacing either would leave a route that mixes two Hashi deployments. Export it for one run only.
 
-To replace only the adapter side, a new Hashi and Yaru (DeployYaru refused the recorded Yaru), keep the route's Yaho in the route file, leave `YAHO_ADDRESS` and `YARU_ADDRESS` empty, and run:
+To replace only the adapter side, a new Hashi and Yaru (DeployYaru refused the recorded Yaru), keep the route's Yaho in the route file, leave `YAHO_ADDRESS` and `YARU_ADDRESS` empty, and run (with `SIGNER` as in [Recovery](#recovery)):
 
 ```shell
-$ FORCE_NEW_HASHI=true forge script script/hashi/DeployYaru.s.sol:DeployYaru --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
+$ FORCE_NEW_HASHI=true forge script script/hashi/DeployYaru.s.sol:DeployYaru --via-ir --rpc-url "$ADAPTER_RPC" "${SIGNER[@]}" --broadcast --slow
 ```
 
 `FORCE_NEW_HASHI=true ./script/deploy-route.sh ... --hashi` replaces both.
@@ -296,7 +301,10 @@ LayerZero and CCIP let the reporter choose the gas the message gets on the adapt
 - Inputs (`.env.example`, CCTP): each chain's `MessageTransmitterV2` (`CCTP_REPORTER_TRANSMITTER`, `CCTP_ADAPTER_TRANSMITTER`), each chain's CCTP domain (`CCTP_REPORTER_DOMAIN`, `CCTP_ADAPTER_DOMAIN`: Circle's domain numbers, not chain ids; 0 is Ethereum and is accepted) and `CCTP_MIN_FINALITY_THRESHOLD`, 1000 (confirmed) or 2000 (finalized).
 - The reporter step deploys the reporter, maps `ADAPTER_CHAIN_ID` to `CCTP_ADAPTER_DOMAIN` and, when `DISPATCHER_ADDRESS` is set, points the reporter at the gateway, all in one broadcast. The adapter step deploys the adapter and trusts the route's reporter from `CCTP_REPORTER_DOMAIN` at `CCTP_MIN_FINALITY_THRESHOLD`. Both setters refuse the local chain id and the local domain, so each side is configured with the other side's values.
 - One threshold per direction. Every message of a reporter asks for its `minFinalityThreshold`, whatever its destination, and the adapter refuses a message attested below its minimum for that reporter with `FinalityTooLow` (the message stays receivable and passes once Circle attests it at the minimum). Nothing on chain ties the two values together, so `CCTP_MIN_FINALITY_THRESHOLD` sets both.
-- After the adapter step, deploy-route.sh checks the pair across both chains with `cast call`: the reporter's `domains(ADAPTER_CHAIN_ID)` is `(CCTP_ADAPTER_DOMAIN, true)`; the adapter's `sources(CCTP_REPORTER_DOMAIN)` is `(REPORTER_CHAIN_ID, the reporter, CCTP_MIN_FINALITY_THRESHOLD)`; the reporter's `minFinalityThreshold()` equals `CCTP_MIN_FINALITY_THRESHOLD`; each contract's `MESSAGE_TRANSMITTER()` is its side's transmitter key; and each transmitter's `localDomain()` is its side's domain key. A mismatch fails the run. Both contracts stay recorded in the route file: correct them with the governor setters (`setDomainByChainId`, `setMinFinalityThreshold`, `setReporterByChain`).
+- deploy-route.sh reads the five CCTP keys itself (shell, else `.env`) before any forge call, with `--cctp` and `--check-cctp`, and never prints them: each must be set (a key exported but empty in the shell is refused, not filled from `.env`), the transmitters must be addresses, and the domains and the threshold decimal numbers. It exports what it read, so the forge steps and the pair check see the same values; the preflight then checks each against its chain.
+- After the adapter step, deploy-route.sh checks the pair across both chains with `cast call`: the reporter's `domains(ADAPTER_CHAIN_ID)` is `(CCTP_ADAPTER_DOMAIN, true)`; the adapter's `sources(CCTP_REPORTER_DOMAIN)` is `(REPORTER_CHAIN_ID, the reporter, CCTP_MIN_FINALITY_THRESHOLD)`; the reporter's `minFinalityThreshold()` equals `CCTP_MIN_FINALITY_THRESHOLD`; each contract's `MESSAGE_TRANSMITTER()` is its side's transmitter key; each transmitter's `localDomain()` is its side's domain key; the reporter's `YAHO()` is the route file's `yaho`; and, when `DISPATCHER_ADDRESS` is set in that run, the reporter's `dispatcher()` is it. Each read is tried up to 5 times, 3 s apart, before it counts.
+- A value that differs fails the run, and the failure names the fix for each: a governor setter (`setDomainByChainId`, `setMinFinalityThreshold`, `setReporterByChain`), `--set-dispatcher` for the dispatcher, or a redeploy for an immutable `MESSAGE_TRANSMITTER()` or `YAHO()`. The adapter's `setReporterByChain` updates its own (chain id, domain) pair, but reverts `SourceAlreadySet` while the domain is mapped to another chain id or the chain id to another domain: `unsetReporterByDomain(<that domain>)` comes first, and HandOver prints both calls in that order. A read that never answers fails the run too, but the pair is then NOT CHECKED, not wrong. Either way both contracts stay recorded in the route file.
+- `./script/deploy-route.sh --reporter-chain "$REPORTER_RPC" --adapter-chain "$ADAPTER_RPC" --check-cctp` makes the same check alone on the recorded pair: it takes no signer flag, runs no forge, sends nothing, and exits 0 only when every comparison passes. Run it after a fix, after a pair check that got no answer or was interrupted, and after CCTP steps run by hand.
 - Relaying. Nothing relays a CCTP plain message automatically. Circle attests the message off chain (from Arc in seconds; from Arbitrum Sepolia at 2000 in about 15 to 22 minutes). Anyone then takes the message bytes and the attestation from Circle's Iris API (`GET /v2/messages/<source domain>?transactionHash=<dispatch transaction>`; the `MessageSent` event carries an empty nonce, Iris fills it in) and calls `receiveMessage(message, attestation)` on the adapter chain's transmitter. The transmitter calls the adapter, which stores the hash under the source EVM chain id (`getHash(REPORTER_CHAIN_ID, messageId)`). Then `Yaru.executeMessages` delivers the Hashi message, as with any other bridge.
 - No funding. There is no `CCTP_REPORTER_FUNDING`, and the reporter has no `receive()`: a transfer to it reverts. Its keeper moves no value, so HandOver lets the deployer stay its keeper.
 
