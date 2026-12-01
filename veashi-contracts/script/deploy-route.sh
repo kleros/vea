@@ -754,6 +754,15 @@ _nonce_report() {
   [[ "$latest" == "$STEP_NONCE" && "$pending" == "$STEP_NONCE" ]]
 }
 
+# The route-file key a CCTP step records, empty for other steps.
+_cctp_step_key() {
+  case "$1" in
+    *DeployCCTPReporter*) echo cctpReporter ;;
+    *DeployCCTPAdapter*) echo cctpAdapter ;;
+    *) echo "" ;;
+  esac
+}
+
 # Puts the route file back as it was before the failed step (or removes it if the step created it).
 _restore_route_file() {
   [[ -n "$STEP_NAME" ]] || return 0
@@ -765,7 +774,7 @@ _restore_route_file() {
 }
 
 _step_failed() {
-  local side="$1" target="$2" total=0 sent=0 mined=0 created=0 evidence="" still=false
+  local side="$1" target="$2" total=0 sent=0 mined=0 created=0 evidence="" still=false key mined_create
   _restore_route_file
   if $INTERRUPTED; then
     echo "❌ interrupted during $target on the $side chain (forge exited with an error)"
@@ -819,11 +828,39 @@ _step_failed() {
       echo "   Before rerunning this step, check each with cast tx <hash> blockNumber --rpc-url <the $side chain RPC>:"
       echo "   empty means still pending, a block number means mined, 'not found' means dropped."
     fi
-    if ((created > 0)); then
+    key="$(_cctp_step_key "$target")"
+    mined_create=""
+    if [[ -n "$key" ]]; then
+      mined_create="$(jq -r 'first(.receipts[]? | select((.status == "0x1" or .status == 1) and .contractAddress != null)
+        | .contractAddress) // empty' "$STEP_RUN_FILE" 2>/dev/null)" || mined_create=""
+    fi
+    if [[ -n "$mined_create" ]]; then
+      # A second CREATE would leave this one configured but unrecorded: adopt it instead.
+      echo "   The $key CREATE was mined: $mined_create, not in $ROUTE_FILE. Adopt it instead of deploying a second one:"
+      echo "     1. check it has code: cast code $mined_create --rpc-url <the $side chain RPC>"
+      echo "     2. record it: jq '.$key = \"$mined_create\"' $ROUTE_FILE > $ROUTE_FILE.new && mv $ROUTE_FILE.new $ROUTE_FILE"
+      echo "     3. once the pending transactions above are settled (mined or dropped), send as the deployer only the calls"
+      echo "        of this step that were not mined (signer flags as in README, Signing; never this step's forge command):"
+      jq -r '[.receipts[]? | select(.status == "0x1" or .status == 1) | .transactionHash] as $m | .transactions[]
+        | select(.transactionType == "CALL") | select(.hash == null or (.hash as $h | $m | index($h) | not))
+        | "          cast send \(.contractAddress // .transaction.to) \"\(.function // "?")\" \((.arguments // []) | join(" ")) --rpc-url <RPC>"
+          + (if .hash == null then "   (never sent)" else "   (sent as \(.hash): only if it was dropped)" end)' \
+        "$STEP_RUN_FILE" 2>/dev/null || true
+      if [[ "$key" == cctpReporter ]]; then
+        echo "     4. run the CCTP adapter step (README, per-step commands), then check the pair: $(_check_cctp_cmd)"
+      else
+        echo "     4. check the pair: $(_check_cctp_cmd)"
+      fi
+    elif [[ -n "$key" ]] && ((created > 0)); then
+      echo "   The $key CREATE was sent but has no successful receipt yet: settle it as above first. Once mined, adopt it"
+      echo "   (README, Recovery) instead of deploying a second one."
+    elif ((created > 0)); then
       echo "   A contract mined here is not in the route file. Finish the remaining steps with forge script (README)."
-      echo "   Do not add --resume as forge suggests: it re-runs the script at a later nonce and records wrong addresses in $ROUTE_FILE (README, Recovery)."
     else
       echo "   This step deploys no contract: once its pending transactions are settled, rerun it."
+    fi
+    if ((created > 0)); then
+      echo "   Do not add --resume as forge suggests: it re-runs the script at a later nonce and records wrong addresses in $ROUTE_FILE (README, Recovery)."
     fi
   fi
   STEP_NAME=""
