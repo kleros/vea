@@ -262,8 +262,15 @@ abstract contract DeploymentState is Script {
     /// sending when no loaded wallet holds it. Every script broadcasts through this, never vm.startBroadcast(pk).
     function _startDeployerBroadcast() internal returns (address deployer) {
         deployer = _deployer();
-        if (_envSet("DEPLOYER_KEY")) vm.startBroadcast(vm.envUint("DEPLOYER_KEY"));
+        if (_rawKeySigns()) vm.startBroadcast(vm.envUint("DEPLOYER_KEY"));
         else vm.startBroadcast(deployer);
+    }
+
+    /// @dev Which branch _startDeployerBroadcast takes: true when the raw DEPLOYER_KEY signs (set and not blank),
+    /// false when the broadcast sends as DEPLOYER_ADDRESS and forge's wallet option signs. A test can read it: in a
+    /// test both branches only set the sender, so the sender alone cannot tell them apart.
+    function _rawKeySigns() internal view returns (bool) {
+        return _envSet("DEPLOYER_KEY");
     }
 
     /// @dev KEEPER_ADDRESS, or the deployer when unset. The keeper receives every withdrawal of a paid reporter.

@@ -20,6 +20,10 @@ contract DeployerSignerHarness is DeploymentState {
         return _deployer();
     }
 
+    function rawKeySigns() external view returns (bool) {
+        return _rawKeySigns();
+    }
+
     /// @dev Starts the deployer's broadcast, makes one call and stops: returns the deployer and the call's sender.
     function broadcastSender(SenderProbe probe) external returns (address deployer_, address sender) {
         deployer_ = _startDeployerBroadcast();
@@ -57,28 +61,33 @@ contract DeployerSignerTest is Test {
 
         // Neither set: refused, naming both ways.
         _signer("", "");
+        assertFalse(helper.rawKeySigns(), "neither: no raw key branch");
         vm.expectRevert(bytes(NO_DEPLOYER));
         helper.deployer();
         vm.expectRevert(bytes(NO_DEPLOYER));
         helper.broadcastSender(probe);
 
-        // DEPLOYER_ADDRESS only (keystore, --unlocked, a governor's check()): that address, and the broadcast sends as
-        // it. Positive control for the refusals below.
+        // DEPLOYER_ADDRESS only (keystore, --unlocked, a governor's check()): that address, the address branch, and the
+        // broadcast sends as it. Positive control for the refusals below.
         _signer("", vm.toString(other));
+        assertFalse(helper.rawKeySigns(), "address only: the address branch");
         assertEq(helper.deployer(), other, "address only");
         (deployer, sender) = helper.broadcastSender(probe);
         assertEq(deployer, other, "address only: deployer");
         assertEq(sender, other, "address only: broadcast sender");
 
-        // DEPLOYER_KEY only (the raw path, unchanged): the key's address, and the broadcast signs with the key.
+        // DEPLOYER_KEY only (the raw path, unchanged): the key's address and the raw key branch. In a test both branches
+        // only set the sender, so the sender is checked here, not the signature (the RB9(a) run proves the key signs).
         _signer(keyHex, "");
+        assertTrue(helper.rawKeySigns(), "key only: the raw key branch");
         assertEq(helper.deployer(), keyAddress, "key only");
         (deployer, sender) = helper.broadcastSender(probe);
         assertEq(deployer, keyAddress, "key only: deployer");
         assertEq(sender, keyAddress, "key only: broadcast sender");
 
-        // Both set and equal: accepted, the key signs.
+        // Both set and equal: accepted, the raw key branch (the sender is checked, as above).
         _signer(keyHex, vm.toString(keyAddress));
+        assertTrue(helper.rawKeySigns(), "both equal: the raw key branch");
         assertEq(helper.deployer(), keyAddress, "both equal");
         (deployer, sender) = helper.broadcastSender(probe);
         assertEq(sender, keyAddress, "both equal: broadcast sender");
@@ -92,6 +101,7 @@ contract DeployerSignerTest is Test {
 
         // A blank DEPLOYER_KEY counts as unset (deploy-route.sh exports it blank in the keystore and unlocked modes).
         _signer("", vm.toString(other));
+        assertFalse(helper.rawKeySigns(), "blank key: the address branch");
         assertEq(helper.deployer(), other, "blank key");
 
         // A zero DEPLOYER_ADDRESS is refused, with or without a key.
