@@ -9,13 +9,23 @@ import {DeBridgeInputs} from "../deBridge/DeBridgeInputs.sol";
 import {AxelarInputs} from "../axelar/AxelarInputs.sol";
 import {CCIPInputs} from "../ccip/CCIPInputs.sol";
 import {LZInputs} from "../layerZero/LZInputs.sol";
+import {CCTPInputs} from "../cctp/CCTPInputs.sol";
 
 /// @notice Checks every input of the selected bridges on one chain before deploy-route.sh broadcasts anything:
 /// the same env and chain checks the deploy scripts run, plus the route file (no selected bridge recorded yet), the
 /// Hashi reuse rules and, without hashi, the route's Yaho and the Yaru that serves it. It never broadcasts and never
 /// writes the route file. Run `reporter()` on the reporter chain and `adapter()` on the adapter chain, with
-/// ROUTE_BRIDGES set to a comma list of hashi, lz, vea, ccip, debridge, axelar.
-contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, AxelarInputs, CCIPInputs, LZInputs {
+/// ROUTE_BRIDGES set to a comma list of hashi, lz, vea, ccip, debridge, axelar, cctp.
+contract Preflight is
+    DispatcherCheck,
+    HashiInputs,
+    VeaInputs,
+    DeBridgeInputs,
+    AxelarInputs,
+    CCIPInputs,
+    LZInputs,
+    CCTPInputs
+{
     struct PreflightBridges {
         bool hashi;
         bool lz;
@@ -23,6 +33,7 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
         bool ccip;
         bool deBridge;
         bool axelar;
+        bool cctp;
     }
 
     function reporter() external view {
@@ -52,6 +63,10 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
         if (bridges.axelar) {
             _axelarReporterInputs();
             console.log("OK axelar reporter inputs");
+        }
+        if (bridges.cctp) {
+            _cctpReporterInputs();
+            console.log("OK cctp reporter inputs");
         }
 
         _resolveKeeper(deployer);
@@ -114,6 +129,10 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
             _axelarAdapterInputs();
             console.log("OK axelar adapter inputs");
         }
+        if (bridges.cctp) {
+            _cctpAdapterInputs();
+            console.log("OK cctp adapter inputs");
+        }
 
         if (bridges.hashi) {
             bool force = _hashiForceNew();
@@ -159,12 +178,13 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
             else if (name == keccak256("ccip")) bridges.ccip = true;
             else if (name == keccak256("debridge")) bridges.deBridge = true;
             else if (name == keccak256("axelar")) bridges.axelar = true;
+            else if (name == keccak256("cctp")) bridges.cctp = true;
             else {
                 revert(
                     string.concat(
                         "ROUTE_BRIDGES: unknown bridge '",
                         names[i],
-                        "' (expected hashi, lz, vea, ccip, debridge, axelar)"
+                        "' (expected hashi, lz, vea, ccip, debridge, axelar, cctp)"
                     )
                 );
             }
@@ -181,6 +201,7 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
         found = _preflightRecorded(found, b.ccip, "ccipReporter", "ccipAdapter");
         found = _preflightRecorded(found, b.deBridge, "deBridgeReporter", "deBridgeAdapter");
         found = _preflightRecorded(found, b.axelar, "axelarReporter", "axelarAdapter");
+        found = _preflightRecorded(found, b.cctp, "cctpReporter", "cctpAdapter");
         if (bytes(found).length == 0) return;
         revert(
             string.concat(

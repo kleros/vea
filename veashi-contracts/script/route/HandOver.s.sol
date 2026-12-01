@@ -17,6 +17,8 @@ import {LayerZeroReporter} from "../../src/adapters/layerZero/LayerZeroReporter.
 import {LayerZeroAdapter} from "../../src/adapters/layerZero/LayerZeroAdapter.sol";
 import {VeaReporter} from "../../src/adapters/vea/VeaReporter.sol";
 import {VeaAdapter} from "../../src/adapters/vea/VeaAdapter.sol";
+import {CCTPReporter} from "../../src/adapters/cctp/CCTPReporter.sol";
+import {CCTPAdapter} from "../../src/adapters/cctp/CCTPAdapter.sol";
 import {ILZEndpointViews} from "../helpers/BridgeViews.sol";
 import {DispatcherCheck} from "../helpers/DispatcherCheck.sol";
 import {VeaInputs} from "../vea/VeaInputs.sol";
@@ -25,6 +27,7 @@ import {AxelarInputs} from "../axelar/AxelarInputs.sol";
 import {CCIPInputs, CCIPReporterInputs, CCIPAdapterInputs} from "../ccip/CCIPInputs.sol";
 import {LayerZeroConfig} from "../helpers/LayerZeroConfig.sol";
 import {LZInputs, LZReporterInputs, LZAdapterInputs} from "../layerZero/LZInputs.sol";
+import {CCTPInputs} from "../cctp/CCTPInputs.sol";
 
 /// @dev `_verifyLz` behind an external call, so HandOver can record a mismatch instead of stopping on it (forge
 /// refuses calls from a script to itself). HandOver creates it outside any broadcast; it only reads.
@@ -48,7 +51,7 @@ contract HandOverLzVerifier is LayerZeroConfig {
 /// route values, dispatcher and keeper, and refuses on any mismatch; it then sets what the deployer still has to
 /// set and calls changeGovernor last. It never deploys and never writes the route file. `check()` repeats the
 /// checks and the final assertions without a transaction.
-contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, CCIPInputs, LZInputs {
+contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, CCIPInputs, LZInputs, CCTPInputs {
     enum HandOverStatus {
         MISSING, // not in the route file
         LEGACY, // no governor() (or owner() on LayerZero): not a PR #529 contract
@@ -177,7 +180,7 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
         console.log(string.concat("  target (", targetKey, ")"), target);
         console.log("  deployer", deployer);
 
-        string[5] memory bridges = ["ccip", "deBridge", "axelar", "lz", "vea"];
+        string[6] memory bridges = ["ccip", "deBridge", "axelar", "lz", "vea", "cctp"];
         for (uint256 i = 0; i < bridges.length; i++) {
             string memory key = string.concat(bridges[i], reporterSide ? "Reporter" : "Adapter");
             address addr = _stateAddressOrZero(string.concat(".", key));
@@ -213,7 +216,7 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
     function _handOverRequireNotRoute(string memory json) private view {
         _handOverRequireNotTarget("DISPATCHER_ADDRESS (the gateway)", dispatcherEnv);
         _handOverRequireNotTarget("the route's Yaho", reporterSide ? yaho : vm.envOr("YAHO_ADDRESS", address(0)));
-        string[15] memory keys = [
+        string[17] memory keys = [
             "yaho",
             "yaru",
             "hashi",
@@ -224,11 +227,13 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
             "axelarReporter",
             "lzReporter",
             "veaReporter",
+            "cctpReporter",
             "ccipAdapter",
             "deBridgeAdapter",
             "axelarAdapter",
             "lzAdapter",
-            "veaAdapter"
+            "veaAdapter",
+            "cctpAdapter"
         ];
         for (uint256 i = 0; i < keys.length; i++) {
             string memory key = string.concat(".", keys[i]);
@@ -250,7 +255,8 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
         e.addr = addr;
         e.isReporter = reporterSide;
         e.isLz = _handOverIs(key, "lzReporter") || _handOverIs(key, "lzAdapter");
-        e.isPaid = reporterSide && !_handOverIs(key, "veaReporter");
+        // Vea and CCTP charge no fee: their reporters hold no balance, so the deployer may stay their keeper.
+        e.isPaid = reporterSide && !_handOverIs(key, "veaReporter") && !_handOverIs(key, "cctpReporter");
         if (addr == address(0)) return e; // MISSING
         _requireCode(string.concat(key, " (route file)"), addr);
 
@@ -498,6 +504,8 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
             _handOverExpectFee(i, reporter.fee(), inputs.fee, abi.encodeCall(AxelarReporter.setFee, (inputs.fee)));
         } else if (key == keccak256("lzReporter")) {
             _handOverLzReporterValues(i);
+        } else if (key == keccak256("cctpReporter")) {
+            _handOverCCTPReporterValues(i);
         } else {
             VeaReporterInputs memory inputs = _veaReporterEnv();
             VeaReporter reporter = VeaReporter(r);
@@ -585,6 +593,36 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
         }
     }
 
+    function _handOverCCTPReporterValues(uint256 i) private {
+        CCTPReporterInputs memory inputs = _cctpReporterEnv();
+        CCTPReporter reporter = CCTPReporter(entries[i].addr);
+        _handOverCounterpart(i);
+        _handOverExpect(
+            i,
+            address(reporter.MESSAGE_TRANSMITTER()) == inputs.transmitter &&
+                reporter.LOCAL_DOMAIN() == inputs.reporterDomain,
+            "MESSAGE_TRANSMITTER() / LOCAL_DOMAIN() != CCTP_REPORTER_TRANSMITTER / CCTP_REPORTER_DOMAIN",
+            "immutable: redeploy",
+            ""
+        );
+        (uint32 domain, bool isSet) = reporter.domains(ADAPTER_CHAIN_ID);
+        _handOverExpect(
+            i,
+            isSet && domain == inputs.adapterDomain,
+            "domains(ADAPTER_CHAIN_ID) != (CCTP_ADAPTER_DOMAIN, true)",
+            "setDomainByChainId",
+            abi.encodeCall(CCTPReporter.setDomainByChainId, (ADAPTER_CHAIN_ID, inputs.adapterDomain))
+        );
+        // The adapter accepts the reporter only at its own minimum, so the two must stay equal.
+        _handOverExpect(
+            i,
+            reporter.minFinalityThreshold() == inputs.minFinalityThreshold,
+            "minFinalityThreshold() != CCTP_MIN_FINALITY_THRESHOLD",
+            "setMinFinalityThreshold",
+            abi.encodeCall(CCTPReporter.setMinFinalityThreshold, (inputs.minFinalityThreshold))
+        );
+    }
+
     function _handOverAdapterValues(uint256 i) private {
         address a = entries[i].addr;
         bytes32 key = keccak256(bytes(entries[i].key));
@@ -660,6 +698,8 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
             }
         } else if (key == keccak256("lzAdapter")) {
             _handOverLzAdapterValues(i);
+        } else if (key == keccak256("cctpAdapter")) {
+            _handOverCCTPAdapterValues(i);
         } else {
             VeaAdapterInputs memory inputs = _veaAdapterEnv();
             VeaAdapter adapter = VeaAdapter(a);
@@ -744,6 +784,36 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
                     ""
                 );
             }
+        }
+    }
+
+    function _handOverCCTPAdapterValues(uint256 i) private {
+        CCTPAdapterInputs memory inputs = _cctpAdapterEnv();
+        CCTPAdapter adapter = CCTPAdapter(entries[i].addr);
+        address reporter = _handOverCounterpart(i);
+        _handOverExpect(
+            i,
+            adapter.MESSAGE_TRANSMITTER() == inputs.transmitter && adapter.LOCAL_DOMAIN() == inputs.adapterDomain,
+            "MESSAGE_TRANSMITTER() / LOCAL_DOMAIN() != CCTP_ADAPTER_TRANSMITTER / CCTP_ADAPTER_DOMAIN",
+            "immutable: redeploy",
+            ""
+        );
+        if (reporter != address(0)) {
+            (uint256 chainId, bytes32 sender, uint32 threshold) = adapter.sources(inputs.reporterDomain);
+            // setReporterByChain reverts SourceAlreadySet while the domain or the chain id is mapped to another one:
+            // the governor then calls unsetReporterByDomain first.
+            _handOverExpect(
+                i,
+                chainId == REPORTER_CHAIN_ID &&
+                    sender == bytes32(uint256(uint160(reporter))) &&
+                    threshold == inputs.minFinalityThreshold,
+                "sources(CCTP_REPORTER_DOMAIN) != (REPORTER_CHAIN_ID, state cctpReporter, CCTP_MIN_FINALITY_THRESHOLD)",
+                "setReporterByChain",
+                abi.encodeCall(
+                    CCTPAdapter.setReporterByChain,
+                    (REPORTER_CHAIN_ID, inputs.reporterDomain, reporter, inputs.minFinalityThreshold)
+                )
+            );
         }
     }
 

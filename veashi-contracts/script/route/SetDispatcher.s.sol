@@ -25,12 +25,13 @@ contract SetDispatcher is DispatcherCheck {
         address current;
     }
 
-    string[5] private REPORTER_KEYS = [
+    string[6] private REPORTER_KEYS = [
         "ccipReporter",
         "deBridgeReporter",
         "lzReporter",
         "axelarReporter",
-        "veaReporter"
+        "veaReporter",
+        "cctpReporter"
     ];
 
     function run() external {

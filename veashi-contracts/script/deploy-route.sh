@@ -6,7 +6,7 @@ set -euo pipefail
 # Deploys, wires and hands over one Hashi route: reporters on the reporter chain, adapters on the adapter chain.
 # Every step is a forge script; the README lists the same steps as plain forge commands.
 #
-#   deploy:          --hashi --lz --vea --ccip --debridge --axelar (any of them)
+#   deploy:          --hashi --lz --vea --ccip --debridge --axelar --cctp (any of them)
 #   --set-dispatcher point every reporter of the route at DISPATCHER_ADDRESS
 #   --handover       move every governed contract of the route to GOVERNOR_ADDRESS
 #
@@ -27,6 +27,7 @@ USE_VEA=false
 USE_CCIP=false
 USE_DEBRIDGE=false
 USE_AXELAR=false
+USE_CCTP=false
 
 MODE_SET_DISPATCHER=false
 MODE_HANDOVER=false
@@ -73,7 +74,7 @@ usage() {
   cat <<'EOF'
 Usage: script/deploy-route.sh --reporter-chain <rpc> --adapter-chain <rpc> [signer] [options] <bridges | mode>
 
-Bridges (deploy, any of): --hashi --lz --vea --ccip --debridge --axelar
+Bridges (deploy, any of): --hashi --lz --vea --ccip --debridge --axelar --cctp
 Modes (exactly one, no bridge flags): --set-dispatcher | --handover
 Signer (at most one; README, Signing):
   (none)                                DEPLOYER_KEY, a raw key in the shell or .env
@@ -152,6 +153,7 @@ while [[ $# -gt 0 ]]; do
     --ccip) USE_CCIP=true; shift ;;
     --debridge) USE_DEBRIDGE=true; shift ;;
     --axelar) USE_AXELAR=true; shift ;;
+    --cctp) USE_CCTP=true; shift ;;
     --set-dispatcher) MODE_SET_DISPATCHER=true; shift ;;
     --handover) MODE_HANDOVER=true; shift ;;
     --no-verify) NO_VERIFY=true; shift ;;
@@ -196,6 +198,7 @@ $USE_VEA && BRIDGES+=(vea)
 $USE_CCIP && BRIDGES+=(ccip)
 $USE_DEBRIDGE && BRIDGES+=(debridge)
 $USE_AXELAR && BRIDGES+=(axelar)
+$USE_CCTP && BRIDGES+=(cctp)
 
 MODES=0
 $MODE_SET_DISPATCHER && MODES=$((MODES + 1))
@@ -210,7 +213,7 @@ if ((MODES == 1 && ${#BRIDGES[@]} > 0)); then
   exit 1
 fi
 if ((MODES == 0 && ${#BRIDGES[@]} == 0)); then
-  echo "❌ pass at least one bridge flag (--hashi / --lz / --vea / --ccip / --debridge / --axelar) or one mode (--set-dispatcher / --handover)"
+  echo "❌ pass at least one bridge flag (--hashi / --lz / --vea / --ccip / --debridge / --axelar / --cctp) or one mode (--set-dispatcher / --handover)"
   exit 1
 fi
 
@@ -773,6 +776,8 @@ _contract_for_key() {
     veaAdapter) echo src/adapters/vea/VeaAdapter.sol:VeaAdapter ;;
     lzReporter) echo src/adapters/layerZero/LayerZeroReporter.sol:LayerZeroReporter ;;
     lzAdapter) echo src/adapters/layerZero/LayerZeroAdapter.sol:LayerZeroAdapter ;;
+    cctpReporter) echo src/adapters/cctp/CCTPReporter.sol:CCTPReporter ;;
+    cctpAdapter) echo src/adapters/cctp/CCTPAdapter.sol:CCTPAdapter ;;
     *) echo "" ;;
   esac
 }
@@ -898,6 +903,89 @@ check_vea_pair() {
   export VEA_INBOX="$in" VEA_OUTBOX="$out"
 }
 
+# The CCTP keys, read once (shell, else .env) and exported, so the forge steps and check_cctp_pair see the same
+# values. Only their form is checked here: the preflight checks each against its chain. Values are not printed.
+CCTP_KEYS=(CCTP_REPORTER_TRANSMITTER CCTP_ADAPTER_TRANSMITTER CCTP_REPORTER_DOMAIN CCTP_ADAPTER_DOMAIN
+  CCTP_MIN_FINALITY_THRESHOLD)
+read_cctp_env() {
+  local k v
+  for k in "${CCTP_KEYS[@]}"; do
+    v="$(_env_get "$k")" || exit 1
+    if [[ -z "$v" ]]; then
+      echo "❌ --cctp needs $k in .env or the shell"
+      exit 1
+    fi
+    if [[ "$k" == *_TRANSMITTER ]]; then
+      [[ "$v" =~ ^0x[0-9a-fA-F]{40}$ ]] || { echo "❌ $k must be an address, 0x and 40 hex digits (value not shown)"; exit 1; }
+    else
+      [[ "$v" =~ ^[0-9]+$ ]] || { echo "❌ $k must be a decimal number (value not shown)"; exit 1; }
+    fi
+    export "$k=$v"
+  done
+}
+
+# One view of the CCTP pair check: `sig` on `addr` on the `side` chain must return exactly the ABI encoding of `want`
+# (space-separated values of the comma-separated `types`). Raw return data is compared, so a domain 0 and cast's
+# number formatting need no special case; a failed or empty call fails.
+_cctp_expect() {
+  local label="$1" side="$2" addr="$3" types="$4" want_text="$5" want got shown
+  shift 5
+  local -a want_vals=()
+  read -r -a want_vals <<<"$want_text"
+  if ! want="$(cast abi-encode "f($types)" "${want_vals[@]}" 2>/dev/null)"; then
+    echo "❌ CCTP pair check: $label: cannot encode the expected ($types) $want_text"
+    return 1
+  fi
+  if ! got="$(cast call --rpc-url "$(_rpc "$side")" "$addr" "$@" 2>/dev/null)" || [[ ! "$got" =~ ^0x[0-9a-fA-F]+$ ]]; then
+    echo "❌ CCTP pair check: $label: the call to $addr failed on the $side chain"
+    return 1
+  fi
+  if [[ "$(_lower "$got")" != "$(_lower "$want")" ]]; then
+    shown="$(cast abi-decode "f()($types)" "$got" 2>/dev/null | tr '\n' ' ')" || shown=""
+    echo "❌ CCTP pair check: $label on the $side chain is ${shown:-$got}, expected $want_text"
+    return 1
+  fi
+  echo "   OK $label: $want_text"
+}
+
+# The CCTP pair across both chains, after its steps: each deploy script reads back only its own chain. Nothing on
+# chain ties the adapter's minimum to the reporter's threshold, so both are compared with CCTP_MIN_FINALITY_THRESHOLD.
+# Any mismatch fails the run; the contracts stay recorded in the route file.
+check_cctp_pair() {
+  local reporter adapter word mismatch=0
+  reporter="$(jq -r '.cctpReporter // empty' "$ROUTE_FILE" 2>/dev/null)" || reporter=""
+  adapter="$(jq -r '.cctpAdapter // empty' "$ROUTE_FILE" 2>/dev/null)" || adapter=""
+  if [[ ! "$reporter" =~ ^0x[0-9a-fA-F]{40}$ || ! "$adapter" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
+    echo "❌ CCTP pair check: $ROUTE_FILE does not record both cctpReporter and cctpAdapter"
+    print_unverified
+    exit 1
+  fi
+  echo "🔎 CCTP pair: cctpReporter $reporter (reporter chain), cctpAdapter $adapter (adapter chain)"
+  # The adapter stores its reporter as bytes32(uint256(uint160(reporter))).
+  word="0x000000000000000000000000${reporter#0x}"
+  _cctp_expect "cctpReporter domains($ADAPTER_ID)" reporter "$reporter" "uint32,bool" \
+    "$CCTP_ADAPTER_DOMAIN true" "domains(uint256)" "$ADAPTER_ID" || mismatch=1
+  _cctp_expect "cctpAdapter sources($CCTP_REPORTER_DOMAIN)" adapter "$adapter" "uint256,bytes32,uint32" \
+    "$REPORTER_ID $word $CCTP_MIN_FINALITY_THRESHOLD" "sources(uint32)" "$CCTP_REPORTER_DOMAIN" || mismatch=1
+  _cctp_expect "cctpReporter minFinalityThreshold()" reporter "$reporter" "uint32" \
+    "$CCTP_MIN_FINALITY_THRESHOLD" "minFinalityThreshold()" || mismatch=1
+  _cctp_expect "cctpReporter MESSAGE_TRANSMITTER()" reporter "$reporter" "address" \
+    "$CCTP_REPORTER_TRANSMITTER" "MESSAGE_TRANSMITTER()" || mismatch=1
+  _cctp_expect "cctpAdapter MESSAGE_TRANSMITTER()" adapter "$adapter" "address" \
+    "$CCTP_ADAPTER_TRANSMITTER" "MESSAGE_TRANSMITTER()" || mismatch=1
+  _cctp_expect "CCTP_REPORTER_TRANSMITTER localDomain()" reporter "$CCTP_REPORTER_TRANSMITTER" "uint32" \
+    "$CCTP_REPORTER_DOMAIN" "localDomain()" || mismatch=1
+  _cctp_expect "CCTP_ADAPTER_TRANSMITTER localDomain()" adapter "$CCTP_ADAPTER_TRANSMITTER" "uint32" \
+    "$CCTP_ADAPTER_DOMAIN" "localDomain()" || mismatch=1
+  if [[ "$mismatch" != 0 ]]; then
+    echo "❌ CCTP pair check failed. Both contracts are deployed and recorded in $ROUTE_FILE: correct them with the"
+    echo "   governor setters (setDomainByChainId, setMinFinalityThreshold, setReporterByChain), or redeploy (README, CCTP)"
+    print_unverified
+    exit 1
+  fi
+  echo "   CCTP pair OK"
+}
+
 # ----------------------------
 # --set-dispatcher
 # ----------------------------
@@ -936,6 +1024,9 @@ fi
 # ----------------------------
 if $USE_VEA; then
   check_vea_pair
+fi
+if $USE_CCTP; then
+  read_cctp_env
 fi
 
 ROUTE_BRIDGES="$(IFS=,; echo "${BRIDGES[*]}")"
@@ -1019,6 +1110,19 @@ if $USE_AXELAR; then
 
   echo "🔵 Deploying Axelar Adapter"
   run_step adapter script/axelar/DeployAxelarAdapter.s.sol:DeployAxelarAdapter
+fi
+
+# ----------------------------
+# CCTP (the reporter first: the adapter trusts it)
+# ----------------------------
+if $USE_CCTP; then
+  echo "🔵 Deploying CCTP Reporter"
+  run_step reporter script/cctp/DeployCCTPReporter.s.sol:DeployCCTPReporter
+
+  echo "🔵 Deploying CCTP Adapter"
+  run_step adapter script/cctp/DeployCCTPAdapter.s.sol:DeployCCTPAdapter
+
+  check_cctp_pair
 fi
 
 verify_new_contracts
