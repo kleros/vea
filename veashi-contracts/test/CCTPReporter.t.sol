@@ -313,6 +313,8 @@ contract VACCTPReporterTest is VeashiTestBase {
 
     /// TA3: no fee, so no `receive()`, no withdraw and no quote: native value sent to it reverts.
     function test_NoReceiveNoWithdrawNoQuote() public {
+        // A balance, so a withdraw that refuses an empty reporter cannot pass for no withdraw.
+        vm.deal(address(cctpReporter), 1 ether);
         vm.deal(stranger, 1 ether);
         vm.prank(stranger);
         (bool success, ) = address(cctpReporter).call{value: 1}("");

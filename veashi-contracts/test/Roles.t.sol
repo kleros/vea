@@ -333,6 +333,8 @@ contract RolesTest is VeashiTestBase {
 
     /// CCTP charges no fee: no withdraw, and no `receive()` to take native value.
     function test_CCTPReporterHasNoWithdraw() public {
+        // A balance, so a withdraw that refuses an empty reporter cannot pass for no withdraw.
+        vm.deal(address(cctpReporter), 1 ether);
         vm.startPrank(governor);
         (bool success, ) = address(cctpReporter).call(abi.encodeCall(PaidReporter.withdrawNative, (0)));
         assertFalse(success);
