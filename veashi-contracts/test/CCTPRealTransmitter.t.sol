@@ -171,6 +171,41 @@ contract VACCTPRealTransmitterTest is Test {
         assertEq(arb.adapter.getHash(ARC, messageId), messageHash);
     }
 
+    /// TA7: the mock ignores the attestation; Circle's real code checks it before any handler runs (Attestable.sol
+    /// 227-263). A valid message with a wrong attestation (an unknown signer, the attester's signature over other
+    /// bytes, none at all) is refused with Circle's own reason. Control: the same message and nonce with the right
+    /// attestation is then delivered and stored, which also shows the refusals left the nonce unused.
+    function test_WrongAttestationIsRefusedThenTheRightOneDelivers() public {
+        (bytes memory sent, Message memory message, bytes32 messageHash, uint256 messageId) = _send(arc, arb);
+        bytes32 nonce = keccak256("attestation nonce");
+        bytes memory attested = CCTPMessageV2.fill(sent, nonce, 2000);
+        IMessageTransmitterV2 transmitter = IMessageTransmitterV2(ARBITRUM_SEPOLIA_TRANSMITTER);
+
+        (uint8 v, bytes32 r, bytes32 s) = vm.sign(uint256(keccak256("not an attester")), keccak256(attested));
+        bytes[3] memory wrong = [
+            abi.encodePacked(r, s, v),
+            _attest(CCTPMessageV2.fill(sent, keccak256("another nonce"), 2000)),
+            bytes("")
+        ];
+        string[3] memory reason = [
+            string("Invalid signature: not attester"),
+            "Invalid signature: not attester",
+            "Invalid attestation length"
+        ];
+        for (uint256 i = 0; i < wrong.length; i++) {
+            vm.expectRevert(bytes(reason[i]));
+            transmitter.receiveMessage(attested, wrong[i]);
+        }
+        // Baselines: these reads follow a revert, which rolls everything back.
+        assertEq(transmitter.usedNonces(nonce), 0);
+        assertEq(arb.adapter.getHash(ARC, messageId), bytes32(0));
+
+        assertTrue(transmitter.receiveMessage(attested, _attest(attested)));
+        assertEq(transmitter.usedNonces(nonce), 1);
+        assertEq(arb.adapter.getHash(ARC, messageId), messageHash);
+        _execute(arb, arc, message, messageId);
+    }
+
     // ---------- helpers ----------
 
     function _deploy(
