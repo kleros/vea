@@ -809,13 +809,23 @@ contract VACCTPAdapterTest is VeashiTestBase {
         assertTrue(ok, "governor call failed");
     }
 
+    /// @dev Expects the mock to refuse `message` with `reason`. Reads the nonce of that message (a message shorter than
+    /// the header has none, so nonce 0): 1 for nonce 0, which the mock claims at construction, else 0. The reads after
+    /// the call follow a revert, which rolls everything back, so they are a baseline, not the check.
     function _mockRefuses(bytes memory message, string memory reason) internal {
+        bytes32 nonce;
+        if (message.length >= CCTPMessageV2.HEADER_LENGTH) {
+            (CCTPMessageV2.Header memory h, ) = CCTPMessageV2.decode(message);
+            nonce = h.nonce;
+        }
+        uint256 used = storyTransmitter.usedNonces(nonce);
+        assertEq(used, nonce == bytes32(0) ? 1 : 0, "nonce state before the call");
         (bool success, bytes memory ret) = address(storyTransmitter).call(
             abi.encodeCall(IMessageTransmitterV2.receiveMessage, (message, ""))
         );
         assertFalse(success, reason);
         assertEq(ret, abi.encodeWithSignature("Error(string)", reason));
-        assertEq(storyTransmitter.usedNonces(NONCE), 0);
+        assertEq(storyTransmitter.usedNonces(nonce), used, "baseline: the revert rolls the nonce back");
         assertEq(adapter.getHash(ARBITRUM, ID), bytes32(0));
     }
 
