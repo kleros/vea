@@ -75,15 +75,20 @@ contract DeployerSignerTest is Test {
         (deployer, sender) = helper.broadcastSender(probe);
         assertEq(deployer, other, "address only: deployer");
         assertEq(sender, other, "address only: broadcast sender");
+        assertFalse(_hasWallet(other), "address only: no wallet loaded from a key");
 
         // DEPLOYER_KEY only (the raw path, unchanged): the key's address and the raw key branch. In a test both branches
         // only set the sender, so the sender is checked here, not the signature (the RB9(a) run proves the key signs).
+        // vm.startBroadcast(key) also loads the key as a wallet (vm.getWallets), and vm.startBroadcast(address) does
+        // not: this is the first use of the key in the test, so the wallet shows the helper took the key branch.
         _signer(keyHex, "");
         assertTrue(helper.rawKeySigns(), "key only: the raw key branch");
         assertEq(helper.deployer(), keyAddress, "key only");
+        assertFalse(_hasWallet(keyAddress), "key only: no wallet before the broadcast");
         (deployer, sender) = helper.broadcastSender(probe);
         assertEq(deployer, keyAddress, "key only: deployer");
         assertEq(sender, keyAddress, "key only: broadcast sender");
+        assertTrue(_hasWallet(keyAddress), "key only: the broadcast loaded DEPLOYER_KEY as its wallet");
 
         // Both set and equal: accepted, the raw key branch (the sender is checked, as above).
         _signer(keyHex, vm.toString(keyAddress));
@@ -115,6 +120,15 @@ contract DeployerSignerTest is Test {
         _signer("", "");
         vm.expectRevert(bytes(NO_DEPLOYER));
         helper.deployer();
+    }
+
+    /// @dev Whether forge holds a wallet for `account` (vm.startBroadcast(key) adds one; the list only grows).
+    function _hasWallet(address account) private view returns (bool) {
+        address[] memory wallets = vm.getWallets();
+        for (uint256 i = 0; i < wallets.length; i++) {
+            if (wallets[i] == account) return true;
+        }
+        return false;
     }
 
     function _signer(string memory key, string memory deployerAddress) private {
