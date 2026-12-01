@@ -56,8 +56,9 @@ contract EnvUint32Test is Test {
         helper.read(KEY);
 
         // Malformed: anything but decimal digits, including forms vm.envUint would take (hex) or that look numeric.
-        // (Not a trailing space: forge's env reader drops it before the script sees the value.)
-        string[8] memory malformed = ["abc", "-1", "0x1a", " 3", "1e3", "3.0", "+3", "3,0"];
+        // (Not a trailing space: forge's env reader drops it before the script sees the value.) ":" and "/" sit just
+        // above and below the digits, so they pin the range check; "2:" and "2_6" pin it after the first character.
+        string[12] memory malformed = ["abc", "-1", "0x1a", " 3", "1e3", "3.0", "+3", "3,0", ":", "/", "2:", "2_6"];
         for (uint256 i = 0; i < malformed.length; i++) {
             _set(malformed[i]);
             vm.expectRevert(bytes(MALFORMED));
