@@ -319,6 +319,7 @@ _ambient_name() {
 # forms), or one quoted string (no backslash or $ between double quotes), optionally followed by " # comment".
 # Anything else is refused by line number. awk prints only line numbers, key names and whether each DEPLOYER_KEY line
 # is blank: no value reaches this script.
+# shellcheck disable=SC2016 # an awk program: its $ is awk's field operator, not a shell expansion
 _DOTENV_SCAN='{
   line = $0
   sub(/\r$/, "", line)
