@@ -688,6 +688,7 @@ STEP_HAD_FILE=false
 STEP_NAME=""
 STEP_RUN_FILE=""
 STEP_RUN_SIG=""
+STEP_NONCE=""
 INTERRUPTED=false
 STEP_FORGE_OK=false
 VERIFYING=false
@@ -716,6 +717,43 @@ _run_count() {
   if [[ "$n" =~ ^[0-9]+$ ]]; then printf '%s' "$n"; else printf 0; fi
 }
 
+# The deployer's nonce on a side ("latest" or "pending"), empty when unknown (no DEPLOYER_ADDRESS in raw mode, or the
+# RPC failed). Only read, never needed: a failed read never stops a step.
+_deployer_nonce() {
+  local n
+  [[ -n "$DEPLOYER" ]] || return 0
+  n="$(cast nonce --block "$2" --rpc-url "$(_rpc "$1")" "$DEPLOYER" 2>/dev/null)" || return 0
+  [[ "$n" =~ ^[0-9]+$ ]] && printf '%s' "$n"
+  return 0
+}
+
+# Prints the deployer's nonces around the failed step and the address a CREATE at each new nonce would have. Returns
+# 0 only when both nonces are known and equal to the nonce before the step (no transaction from the deployer).
+_nonce_report() {
+  local side="$1" latest pending n last addr
+  if [[ -z "$DEPLOYER" ]]; then
+    echo "   The deployer's address is unknown here (raw key without DEPLOYER_ADDRESS): read its nonce on the $side chain"
+    echo "   now (cast nonce --block pending and --block latest) and compare it with its nonce before this step; a"
+    echo "   CREATE at nonce N is at cast compute-address --nonce N <deployer>: look for code there (cast code)."
+    return 1
+  fi
+  latest="$(_deployer_nonce "$side" latest)"
+  pending="$(_deployer_nonce "$side" pending)"
+  echo "   Deployer $DEPLOYER nonce on the $side chain: ${STEP_NONCE:-unknown} before this step, now ${latest:-unknown} (latest)"
+  echo "   and ${pending:-unknown} (pending)."
+  if [[ -z "$STEP_NONCE" || -z "$latest" || -z "$pending" ]]; then
+    echo "   A figure is unknown (the RPC did not answer): read them again with cast nonce --block latest / pending."
+    return 1
+  fi
+  last=$((pending > latest ? pending : latest))
+  ((last > STEP_NONCE)) || last=$((STEP_NONCE + 1))
+  for ((n = STEP_NONCE; n < last && n < STEP_NONCE + 5; n++)); do
+    addr="$(cast compute-address --nonce "$n" "$DEPLOYER" 2>/dev/null | awk '{print $NF}')" || addr=""
+    echo "   A CREATE at nonce $n is at ${addr:-?}: cast code ${addr:-<address>} --rpc-url <the $side chain RPC>"
+  done
+  [[ "$latest" == "$STEP_NONCE" && "$pending" == "$STEP_NONCE" ]]
+}
+
 # Puts the route file back as it was before the failed step (or removes it if the step created it).
 _restore_route_file() {
   [[ -n "$STEP_NAME" ]] || return 0
@@ -727,15 +765,20 @@ _restore_route_file() {
 }
 
 _step_failed() {
-  local side="$1" target="$2" total=0 sent=0 mined=0 created=0
+  local side="$1" target="$2" total=0 sent=0 mined=0 created=0 evidence="" still=false
   _restore_route_file
   if $INTERRUPTED; then
     echo "❌ interrupted during $target on the $side chain (forge exited with an error)"
   else
     echo "❌ step failed: $target on the $side chain"
   fi
-  # forge writes run-latest.json with every planned transaction before it sends one: a hash means sent.
-  if _run_file_written; then
+  # forge writes run-latest.json with every planned transaction before it sends one: a hash means sent. The file is
+  # evidence only when this step wrote it and it can be read whole.
+  if ! _run_file_written; then
+    evidence="forge did not write $STEP_RUN_FILE in this step (it failed before broadcasting, or before saving)"
+  elif ! jq -e '(.transactions | type == "array") and (.receipts | type == "array")' "$STEP_RUN_FILE" >/dev/null 2>&1; then
+    evidence="$STEP_RUN_FILE was written in this step but cannot be read whole"
+  else
     total="$(_run_count '.transactions | length')"
     sent="$(_run_count '[.transactions[] | select(.hash != null)] | length')"
     mined="$(_run_count '.receipts | length')"
@@ -743,7 +786,17 @@ _step_failed() {
   fi
   echo "   $ROUTE_FILE restored to its state before this step."
   if ((sent == 0)); then
-    echo "   Nothing was sent by this step: fix the error above, then continue from this step (README, Recovery)."
+    # "Nothing was sent" needs both: a run file that lists no sent transaction, and nonces that did not move.
+    if _nonce_report "$side"; then still=true; fi
+    if [[ -z "$evidence" ]] && $still; then
+      echo "   Nothing was sent by this step ($STEP_RUN_FILE lists no sent transaction and the nonces did not move): fix"
+      echo "   the error above, then continue from this step (README, Recovery)."
+    else
+      echo "   ⚠️  Submission status UNKNOWN: ${evidence:-$STEP_RUN_FILE lists no sent transaction, but the nonces above moved or are unknown}."
+      echo "   Before any retry, compare the deployer's latest and pending nonce on the $side chain with its nonce before"
+      echo "   this step, and look for code at the CREATE address of each new nonce (figures above). Retry only when"
+      echo "   neither shows a transaction of this step; else finish from what was mined (README, Recovery)."
+    fi
   else
     echo "   $sent of $total transactions were sent and $mined mined; restoring the route file does not undo them."
     if ((mined > 0)); then
@@ -846,6 +899,8 @@ run_step() {
   fi
   STEP_RUN_FILE="broadcast/$(basename "${target%%:*}")/$(_id "$side")/run-latest.json"
   STEP_RUN_SIG="$(_file_sig "$STEP_RUN_FILE")"
+  # Only for the failure report: what the deployer had sent before this step.
+  STEP_NONCE="$(_deployer_nonce "$side" pending)"
   STEP_NAME="$target"
   STEP_FORGE_OK=false
   if $INTERRUPTED; then
