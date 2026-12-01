@@ -17,6 +17,7 @@ export enum Bridges {
   VEA = "vea",
   DEBRIDGE = "deBridge",
   AXELAR = "axelar",
+  CCTP = "cctp",
 }
 
 export type HashiAddress = {
@@ -27,6 +28,9 @@ export type HashiAddress = {
 export type FlatRouteFile = {
   axelarReporter?: string;
   axelarAdapter?: string;
+
+  cctpReporter?: string;
+  cctpAdapter?: string;
 
   lzReporter?: string;
   lzAdapter?: string;

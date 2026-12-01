@@ -39,11 +39,12 @@ const COPY_PLAN = [
     { srcBase: '$HASHI_SRC', file: 'adapters/layerZero/LayerZeroAdapter.sol', destSubDir: 'adapters/layerZero' },
     { srcBase: '$HASHI_SRC', file: 'adapters/layerZero/LayerZeroReporter.sol', destSubDir: 'adapters/layerZero' },
 
-    // VEASHI SRC -> adapters/ (Vea, DeBridge, Chainlink and Axelar)
+    // VEASHI SRC -> adapters/ (Vea, DeBridge, Chainlink, Axelar and CCTP)
     { srcBase: '$VEASHI_SRC', file: 'vea', destSubDir: 'adapters/vea' },
     { srcBase: '$VEASHI_SRC', file: 'chainlink', destSubDir: 'adapters/chainlink' },
     { srcBase: '$VEASHI_SRC', file: 'deBridge', destSubDir: 'adapters/deBridge' },
-    { srcBase: '$VEASHI_SRC', file: 'axelar', destSubDir: 'adapters/axelar' }
+    { srcBase: '$VEASHI_SRC', file: 'axelar', destSubDir: 'adapters/axelar' },
+    { srcBase: '$VEASHI_SRC', file: 'cctp', destSubDir: 'adapters/cctp' }
 ];
 
 /**
@@ -111,7 +112,8 @@ const ALLOW = [
   'VeaAdapter.json', 'VeaReporter.json',
   'CCIPAdapter.json', 'CCIPReporter.json','Reporter.json',
   'Adapter.json', 'DeBridgeReporter.json', 'DeBridgeAdapter.json',
-  'AxelarReporter.json', 'AxelarAdapter.json'
+  'AxelarReporter.json', 'AxelarAdapter.json',
+  'CCTPReporter.json', 'CCTPAdapter.json'
 ];
 function walk(dir) {
     if(!fs.existsSync(dir)) return;
