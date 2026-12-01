@@ -203,6 +203,33 @@ contract FalseMessageHandler is IMessageHandlerV2 {
     }
 }
 
+/// @dev A handler that records `usedNonces(nonce)` of its caller as seen from inside the handler call, to show the
+/// mock marks the nonce used BEFORE it calls the handler (Circle MessageTransmitterV2.sol:220-221, before :224).
+/// It returns true, so what it records is kept.
+contract NonceObservingHandler is IMessageHandlerV2 {
+    bytes32 public immutable nonce;
+    uint256 public calls;
+    uint256 public usedDuringCall;
+
+    constructor(bytes32 nonce_) {
+        nonce = nonce_;
+    }
+
+    function handleReceiveFinalizedMessage(uint32, bytes32, uint32, bytes calldata) external returns (bool) {
+        return _observe();
+    }
+
+    function handleReceiveUnfinalizedMessage(uint32, bytes32, uint32, bytes calldata) external returns (bool) {
+        return _observe();
+    }
+
+    function _observe() internal returns (bool) {
+        usedDuringCall = MockMessageTransmitterV2(msg.sender).usedNonces(nonce);
+        calls++;
+        return true;
+    }
+}
+
 /**
  * @dev A transmitter that calls back inside `sendMessage`, once armed: it re-enters the gateway's dispatch, calls the
  * reporter's `dispatchMessages` directly, or (as the reporter's governor) replaces the reporter's dispatcher. The

@@ -14,7 +14,7 @@ import {IMessageHandlerV2} from "../src/adapters/cctp/interfaces/IMessageHandler
 import {IMessageTransmitterV2} from "../src/adapters/cctp/interfaces/IMessageTransmitterV2.sol";
 import {VeashiTestBase} from "./utils/VeashiTestBase.sol";
 import {RecordingReceiver} from "./utils/Mocks.sol";
-import {CCTPMessageV2, MockMessageTransmitterV2, FalseMessageHandler} from "./utils/CCTPMocks.sol";
+import {CCTPMessageV2, MockMessageTransmitterV2, FalseMessageHandler, NonceObservingHandler} from "./utils/CCTPMocks.sol";
 
 /// @notice SPEC A3/A4 TA2, TA4: CCTPAdapter stores a delivery only from its transmitter, from the full bytes32
 /// reporter of a mapped domain, at or above that source's finality, with a well-formed body, under the EVM chain id.
@@ -586,8 +586,9 @@ contract VACCTPAdapterTest is VeashiTestBase {
 
     // ---------- TA1: the mock's receive side is Circle's ----------
 
-    /// TA1: the mock refuses what Circle's `receiveMessage` refuses (MessageTransmitterV2.sol:271-321), routes by
-    /// executed finality, and reverts (nonce unused) when a handler returns false.
+    /// TA1: the mock refuses what Circle's `receiveMessage` refuses (MessageTransmitterV2.sol:271-321), reverts (nonce
+    /// unused) when a handler returns false, marks the nonce used before the handler call, and routes by executed
+    /// finality.
     function test_MockReceiveChecks() public {
         Delivery memory d = _default(Route.MockFinalized);
         bytes memory good = _message(d);
@@ -601,6 +602,15 @@ contract VACCTPAdapterTest is VeashiTestBase {
         bytes memory toFalse = _withWord(good, 76, _pad(address(handler)));
         _mockRefuses(toFalse, "handleReceiveFinalizedMessage() failed");
         _mockRefuses(_withField(toFalse, 144, 1000), "handleReceiveUnfinalizedMessage() failed");
+
+        // The nonce is already marked used when the handler runs (its own nonce: NONCE stays free for below).
+        bytes32 observed = keccak256("observed nonce");
+        NonceObservingHandler observer = new NonceObservingHandler(observed);
+        assertTrue(
+            storyTransmitter.receiveMessage(_withWord(_withWord(good, 76, _pad(address(observer))), 12, observed), "")
+        );
+        assertEq(observer.calls(), 1);
+        assertEq(observer.usedDuringCall(), 1, "nonce not marked used before the handler call");
 
         // Routing: below 2000 the unfinalized handler, from 2000 the finalized one.
         uint32[4] memory finality = [uint32(1000), 1999, 2000, 3000];
