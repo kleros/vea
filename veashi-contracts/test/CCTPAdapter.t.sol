@@ -734,6 +734,17 @@ contract VACCTPAdapterTest is VeashiTestBase {
         );
         assertEq(observer.calls(), 1);
         assertEq(observer.usedDuringCall(), 1, "nonce not marked used before the handler call");
+        // The same on the unfinalized route (executed finality 1000), with a third nonce.
+        bytes32 observedEarly = keccak256("observed nonce, unfinalized");
+        NonceObservingHandler early = new NonceObservingHandler(observedEarly);
+        assertTrue(
+            storyTransmitter.receiveMessage(
+                _withField(_withWord(_withWord(good, 76, _pad(address(early))), 12, observedEarly), 144, 1000),
+                ""
+            )
+        );
+        assertEq(early.calls(), 1);
+        assertEq(early.usedDuringCall(), 1, "nonce not marked used before the unfinalized handler call");
 
         // Routing: below 2000 the unfinalized handler, from 2000 the finalized one.
         uint32[4] memory finality = [uint32(1000), 1999, 2000, 3000];
