@@ -319,6 +319,33 @@ contract VACCTPAdapterTest is VeashiTestBase {
         _send(lower, abi.encodeWithSelector(CCTPAdapter.FinalityTooLow.selector, 999, 1000));
     }
 
+    /// TA2 (f), T6: two sources with different thresholds at once, X (Arbitrum) at 2000 and Y (Optimism) at 1000,
+    /// registered in that order and left fixed. At 1000, X is refused `FinalityTooLow(1000, 2000)` on both handlers
+    /// and through the transmitter while Y is stored; then X's same nonce is accepted at 2000.
+    function test_EachSourceKeepsItsOwnThreshold() public {
+        _setSource(OPTIMISM, OPTIMISM_CCTP_DOMAIN, opReporter, 1000);
+
+        Route[3] memory early = [Route.DirectFinalized, Route.DirectUnfinalized, Route.MockUnfinalized];
+        for (uint256 i = 0; i < early.length; i++) {
+            Delivery memory x = _default(early[i]);
+            x.finality = 1000;
+            _refuse(x, abi.encodeWithSelector(CCTPAdapter.FinalityTooLow.selector, 1000, 2000));
+        }
+
+        Delivery memory y = _default(Route.MockUnfinalized);
+        y.domain = OPTIMISM_CCTP_DOMAIN;
+        y.sender = _pad(opReporter);
+        y.nonce = keccak256("y nonce");
+        y.body = _body(ID + 1, keccak256("y hash"));
+        _send(y, "");
+        assertEq(adapter.getHash(OPTIMISM, ID + 1), keccak256("y hash"));
+        assertEq(adapter.getHash(ARBITRUM, ID + 1), bytes32(0));
+
+        _accept(_default(Route.MockFinalized), ARBITRUM);
+        _assertSource(ARBITRUM_CCTP_DOMAIN, ARBITRUM, address(cctpReporter), 2000);
+        _assertSource(OPTIMISM_CCTP_DOMAIN, OPTIMISM, opReporter, 1000);
+    }
+
     /// TA2 (g), RA8: after `unsetReporterByDomain` the reporter is refused. Control: set again, the same bytes go.
     function test_ReporterIsRefusedAfterUnset() public {
         for (uint8 i = 0; i < 4; i++) {
