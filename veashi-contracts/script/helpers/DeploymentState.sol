@@ -191,6 +191,22 @@ abstract contract DeploymentState is Script {
         return uint32(value);
     }
 
+    /// @dev A required uint32 that may be 0 (a CCTP domain: 0 is Ethereum). Decimal digits only, parsed here rather than
+    /// by vm.envUint so an absent, blank, malformed (sign, space, hex, decimal point) or over-uint32 value reverts with
+    /// a message naming the key before the narrowing cast.
+    function _envUint32Required(string memory key) internal view returns (uint32) {
+        bytes memory digits = bytes(vm.envOr(key, string("")));
+        require(digits.length != 0, string.concat(key, " is unset"));
+        uint256 value;
+        for (uint256 i = 0; i < digits.length; i++) {
+            uint8 c = uint8(digits[i]);
+            require(c >= 0x30 && c <= 0x39, string.concat(key, " must be a decimal uint32 (digits only)"));
+            value = value * 10 + (c - 0x30);
+            require(value <= type(uint32).max, string.concat(key, " is above the uint32 maximum 4294967295"));
+        }
+        return uint32(value);
+    }
+
     /// @dev A CCIP chain selector: nonzero and within uint64, so a mistyped digit fails instead of wrapping.
     function _envSelector(string memory key) internal view returns (uint64) {
         uint256 value = _envUintRequired(key);
