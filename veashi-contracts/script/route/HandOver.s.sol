@@ -800,13 +800,34 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
         );
         if (reporter != address(0)) {
             (uint256 chainId, bytes32 sender, uint32 threshold) = adapter.sources(inputs.reporterDomain);
-            // setReporterByChain reverts SourceAlreadySet while the domain or the chain id is mapped to another one:
-            // the governor then calls unsetReporterByDomain first.
+            bool ok = chainId == REPORTER_CHAIN_ID &&
+                sender == bytes32(uint256(uint160(reporter))) &&
+                threshold == inputs.minFinalityThreshold;
+            // setReporterByChain updates the same (chainId, domain) pair in place, but reverts SourceAlreadySet while
+            // the domain is mapped to another chain id or the chain id to another domain: each such mapping gets its
+            // unsetReporterByDomain action first, printed before the setReporterByChain one.
+            if (!ok && chainId != 0 && chainId != REPORTER_CHAIN_ID) {
+                _handOverExpect(
+                    i,
+                    false,
+                    string.concat("sources(CCTP_REPORTER_DOMAIN) is mapped to chain ", vm.toString(chainId)),
+                    "unsetReporterByDomain, before setReporterByChain",
+                    abi.encodeCall(CCTPAdapter.unsetReporterByDomain, (inputs.reporterDomain))
+                );
+            }
+            (uint32 mappedDomain, bool mapped) = adapter.sourceDomains(REPORTER_CHAIN_ID);
+            if (!ok && mapped && mappedDomain != inputs.reporterDomain) {
+                _handOverExpect(
+                    i,
+                    false,
+                    string.concat("sourceDomains(REPORTER_CHAIN_ID) is domain ", vm.toString(uint256(mappedDomain))),
+                    "unsetReporterByDomain, before setReporterByChain",
+                    abi.encodeCall(CCTPAdapter.unsetReporterByDomain, (mappedDomain))
+                );
+            }
             _handOverExpect(
                 i,
-                chainId == REPORTER_CHAIN_ID &&
-                    sender == bytes32(uint256(uint160(reporter))) &&
-                    threshold == inputs.minFinalityThreshold,
+                ok,
                 "sources(CCTP_REPORTER_DOMAIN) != (REPORTER_CHAIN_ID, state cctpReporter, CCTP_MIN_FINALITY_THRESHOLD)",
                 "setReporterByChain",
                 abi.encodeCall(
