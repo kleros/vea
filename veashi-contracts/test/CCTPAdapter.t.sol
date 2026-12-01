@@ -470,7 +470,8 @@ contract VACCTPAdapterTest is VeashiTestBase {
     }
 
     /// RA7: one chain id has at most one domain and one domain at most one chain id, domain 0 included. The error
-    /// names the EXISTING mapping in the way. Controls: after the unset, both registrations go through.
+    /// names the EXISTING mapping in the way, the domain's when both conflict. Controls: after the unset, both
+    /// registrations go through.
     function test_SourceAlreadySet() public {
         address reporter = makeAddr("reporter");
         vm.startPrank(governor);
@@ -489,6 +490,11 @@ contract VACCTPAdapterTest is VeashiTestBase {
         adapter.setReporterByChain(ETHEREUM, OPTIMISM_CCTP_DOMAIN, reporter, 2000);
         (, bool isSet) = adapter.sourceDomains(OPTIMISM);
         assertFalse(isSet);
+
+        // Both conflicts at once: domain 0 is Ethereum's AND Arbitrum is on domain 3. The domain check answers
+        // first, so the error names Ethereum's mapping, not Arbitrum's (ARBITRUM, ARBITRUM_CCTP_DOMAIN).
+        vm.expectRevert(abi.encodeWithSelector(CCTPAdapter.SourceAlreadySet.selector, ETHEREUM, 0));
+        adapter.setReporterByChain(ARBITRUM, 0, reporter, 2000);
 
         // Controls: once unset, the domain and the chain id are free again.
         adapter.unsetReporterByDomain(ARBITRUM_CCTP_DOMAIN);
