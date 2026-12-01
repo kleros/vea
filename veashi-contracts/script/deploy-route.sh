@@ -95,7 +95,8 @@ EOF
 # ----------------------------
 # Parse args
 # ----------------------------
-# The value of a signer flag: present, non-empty and not another option.
+# The value of a value-taking option (a signer flag, an RPC or a gas multiplier): present, non-empty and not another
+# option, so a refused flag that follows it is refused, never taken as its value and printed.
 _signer_value() {
   local flag="$1" what="$2"
   shift 2
@@ -125,27 +126,39 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --unlocked) N_UNLOCKED=$((N_UNLOCKED + 1)); shift ;;
-    # Secrets never go on a command line (ps and shell history show it). Only the flag name is printed.
+    # Secrets never go on a command line (ps and shell history show it). Only the flag family is printed: the token
+    # itself may carry a value glued on without "=".
     --private-key* | --password | --password=* | --mnemonic* | -i | --interactive*)
-      echo "❌ ${1%%=*} is refused: this script never takes a key, password or mnemonic as an argument. Sign with"
+      case "$1" in
+        --private-key*) family=--private-key ;;
+        --password*) family=--password ;;
+        --mnemonic*) family=--mnemonic ;;
+        --interactive*) family=--interactive ;;
+        *) family=-i ;;
+      esac
+      echo "❌ $family is refused: this script never takes a key, password or mnemonic as an argument. Sign with"
       echo "   --account or --keystore (and --password-file), or DEPLOYER_KEY in .env (README, Signing)"
       exit 1
       ;;
     --reporter-chain)
-      REPORTER_CHAIN="${2:-}"
-      shift 2 || { echo "❌ --reporter-chain needs a value"; exit 1; }
+      _signer_value --reporter-chain "an RPC URL" "${@:2}" || exit 1
+      REPORTER_CHAIN="$2"
+      shift 2
       ;;
     --adapter-chain)
-      ADAPTER_CHAIN="${2:-}"
-      shift 2 || { echo "❌ --adapter-chain needs a value"; exit 1; }
+      _signer_value --adapter-chain "an RPC URL" "${@:2}" || exit 1
+      ADAPTER_CHAIN="$2"
+      shift 2
       ;;
     --reporter-gas-multiplier)
-      REPORTER_GAS_MULT="${2:-}"
-      shift 2 || { echo "❌ --reporter-gas-multiplier needs a value"; exit 1; }
+      _signer_value --reporter-gas-multiplier "a percent" "${@:2}" || exit 1
+      REPORTER_GAS_MULT="$2"
+      shift 2
       ;;
     --adapter-gas-multiplier)
-      ADAPTER_GAS_MULT="${2:-}"
-      shift 2 || { echo "❌ --adapter-gas-multiplier needs a value"; exit 1; }
+      _signer_value --adapter-gas-multiplier "a percent" "${@:2}" || exit 1
+      ADAPTER_GAS_MULT="$2"
+      shift 2
       ;;
     --hashi) USE_HASHI=true; shift ;;
     --lz) USE_LZ=true; shift ;;
@@ -219,7 +232,9 @@ fi
 
 for v in "$REPORTER_GAS_MULT" "$ADAPTER_GAS_MULT"; do
   if [[ -n "$v" && ! "$v" =~ ^[1-9][0-9]*$ ]]; then
-    echo "❌ gas multiplier must be a positive integer (percent), got: $v"
+    # Shown only when it is digits: anything else could be a secret typed in the wrong place.
+    if [[ "$v" =~ ^[0-9]+$ ]]; then shown="$v"; else shown="(value not shown)"; fi
+    echo "❌ gas multiplier must be a positive integer (percent), got: $shown"
     exit 1
   fi
   if [[ -n "$v" ]] && ((v < 100)); then
@@ -253,13 +268,14 @@ if ((N_PASSWORD_FILE == 1)); then
     echo "❌ --password-file goes with --account or --keystore only"
     exit 1
   fi
+  # The argument is not printed: a password typed where the path belongs would be.
   if [[ ! -f "$PASSWORD_FILE" || ! -r "$PASSWORD_FILE" ]]; then
-    echo "❌ --password-file $PASSWORD_FILE is not a readable regular file"
+    echo "❌ the --password-file path (value not shown) is not a readable regular file"
     exit 1
   fi
 fi
 if [[ "$SIGNER_MODE" == keystore && (! -f "$KEYSTORE_PATH" || ! -r "$KEYSTORE_PATH") ]]; then
-  echo "❌ --keystore $KEYSTORE_PATH is not a readable regular file (pass the keystore file, not its folder)"
+  echo "❌ the --keystore path (value not shown) is not a readable regular file (pass the keystore file, not its folder)"
   exit 1
 fi
 
@@ -373,7 +389,9 @@ export REPORTER_CHAIN_ID ADAPTER_CHAIN_ID
 _chain_id_of() {
   local side="$1" rpc="$2" key="$3" expected="$4" id
   if ! id="$(cast chain-id --rpc-url "$rpc" 2>/dev/null)" || [[ ! "$id" =~ ^[0-9]+$ ]]; then
-    echo "❌ cast chain-id failed on the $side RPC ($rpc)" >&2
+    # Shown only when it looks like an RPC URL: anything else could be a secret typed in the wrong place.
+    if [[ "$rpc" =~ ^(https?|wss?):// ]]; then shown="$rpc"; else shown="value not shown"; fi
+    echo "❌ cast chain-id failed on the $side RPC ($shown)" >&2
     return 1
   fi
   if [[ "$id" != "$expected" ]]; then
