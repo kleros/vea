@@ -1144,6 +1144,9 @@ read_cctp_env() {
     fi
     export "$k=$v"
   done
+  # The pair check compares dispatcher() with DISPATCHER_ADDRESS: a duplicated or malformed value is refused here,
+  # before any forge call, not after both contracts are broadcast.
+  _dispatcher_address >/dev/null || exit 1
 }
 
 # The read-only command that checks the recorded CCTP pair again (no signer, no forge, nothing sent).
