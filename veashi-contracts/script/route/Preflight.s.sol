@@ -43,6 +43,7 @@ contract Preflight is
         PreflightBridges memory bridges = _preflightBridges();
         _preflightRouteFile();
         _preflightNotDeployed(bridges);
+        _preflightRecordedContracts(true);
 
         if (bridges.lz) {
             _lzReporterInputs();
@@ -109,6 +110,7 @@ contract Preflight is
         PreflightBridges memory bridges = _preflightBridges();
         _preflightRouteFile();
         _preflightNotDeployed(bridges);
+        _preflightRecordedContracts(false);
 
         if (bridges.lz) {
             _lzAdapterInputs();
@@ -229,6 +231,51 @@ contract Preflight is
         if (r != address(0)) found = string.concat(found, "\n  ", reporterKey, " ", vm.toString(r));
         if (a != address(0)) found = string.concat(found, "\n  ", adapterKey, " ", vm.toString(a));
         return found;
+    }
+
+    /// @dev The contracts this side of the route file already records, of every bridge (selected or not): each
+    /// `<bridge>Reporter` (reporter side) or `<bridge>Adapter` (adapter side) must have code on this chain, and no
+    /// address may be recorded under two keys of this side (Yaho with the reporters; Hashi and Yaru with the adapters).
+    /// A fork rehearsal writes the live route file's name with plausible addresses that do not exist on the live
+    /// chain, and a later run would deploy at those addresses and record them under a second key. The same address on
+    /// both sides is allowed: the deployer's nonces collide across chains.
+    function _preflightRecordedContracts(bool reporterSide) private view {
+        string[7] memory keys = reporterSide
+            ? [
+                "yaho",
+                "lzReporter",
+                "veaReporter",
+                "ccipReporter",
+                "deBridgeReporter",
+                "axelarReporter",
+                "cctpReporter"
+            ]
+            : ["yaru", "lzAdapter", "veaAdapter", "ccipAdapter", "deBridgeAdapter", "axelarAdapter", "cctpAdapter"];
+        string[8] memory all;
+        address[8] memory recorded;
+        for (uint256 i = 0; i < keys.length; i++) all[i] = keys[i];
+        all[7] = reporterSide ? "" : "hashi";
+        for (uint256 i = 0; i < all.length; i++) {
+            if (bytes(all[i]).length == 0) continue;
+            recorded[i] = _stateAddressOrZero(string.concat(".", all[i]));
+            if (recorded[i] == address(0)) continue;
+            if (i > 0 && i < keys.length) _requireCode(string.concat(all[i], " (route file)"), recorded[i]);
+            for (uint256 j = 0; j < i; j++) {
+                require(
+                    recorded[j] != recorded[i],
+                    string.concat(
+                        _statePath(),
+                        " records ",
+                        vm.toString(recorded[i]),
+                        " under both ",
+                        all[j],
+                        " and ",
+                        all[i],
+                        ": one contract cannot be both; correct the route file (a fork rehearsal's file?) before any run"
+                    )
+                );
+            }
+        }
     }
 
     /// @dev Reverts on a route file the scripts would refuse (pre-#529 or another stateVersion).
