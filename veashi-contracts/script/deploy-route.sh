@@ -990,6 +990,11 @@ CCTP_KEYS=(CCTP_REPORTER_TRANSMITTER CCTP_ADAPTER_TRANSMITTER CCTP_REPORTER_DOMA
 read_cctp_env() {
   local k v
   for k in "${CCTP_KEYS[@]}"; do
+    # A key exported blank is a mistake, not "use .env": _env_get would fall back to the .env value.
+    if [[ -n "${!k+x}" && -z "${!k}" ]]; then
+      echo "❌ $k is set but empty in the shell: unset it to use .env, or give it a value"
+      exit 1
+    fi
     v="$(_env_get "$k")" || exit 1
     if [[ -z "$v" ]]; then
       echo "❌ --cctp needs $k in .env or the shell"
