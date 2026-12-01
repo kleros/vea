@@ -1206,9 +1206,15 @@ _dispatcher_address() {
 CCTP_TRIES=5
 CCTP_FIXES=()
 CCTP_UNREAD=0
+# " side:address " of each checked address that has no code: a view of it can never answer, so it is not read.
+CCTP_NOCODE=""
 _cctp_expect() {
   local label="$1" side="$2" addr="$3" types="$4" want_text="$5" fix="$6" want got shown seen="" try
   shift 6
+  if [[ "$CCTP_NOCODE" == *" $side:$(_lower "$addr") "* ]]; then
+    echo "   - $label: not read, $addr has no code (above)"
+    return 1
+  fi
   local -a want_vals=()
   read -r -a want_vals <<<"$want_text"
   if ! want="$(cast abi-encode "f($types)" "${want_vals[@]}" 2>/dev/null)"; then
@@ -1238,6 +1244,24 @@ _cctp_expect() {
   return 1
 }
 
+# A recorded contract or a transmitter key must have code on its chain. Code read empty on every try (a lagging RPC
+# can return none just after a deploy) is a difference with its own fix, not an unread value: no view of that address
+# can ever answer. A read that never answers counts nothing here; the views of that address then count as unread.
+_cctp_code() {
+  local name="$1" side="$2" addr="$3" fix="$4" code empty=false try
+  for ((try = 1; try <= CCTP_TRIES; try++)); do
+    if code="$(cast code --rpc-url "$(_rpc "$side")" "$addr" 2>/dev/null)" && [[ "$code" =~ ^0x[0-9a-fA-F]*$ ]]; then
+      [[ "$code" == 0x ]] || return 0
+      empty=true
+    fi
+    if ((try < CCTP_TRIES)); then sleep 3; fi
+  done
+  $empty || return 0
+  echo "❌ CCTP pair check: $name $addr has no code on the $side chain ($CCTP_TRIES reads)"
+  CCTP_FIXES+=("$name $addr has no code on the $side chain: $fix")
+  CCTP_NOCODE="$CCTP_NOCODE $side:$(_lower "$addr") "
+}
+
 # The CCTP pair across both chains, after its steps or alone with --check-cctp: each deploy script reads back only
 # its own chain. Nothing on chain ties the adapter's minimum to the reporter's threshold, so both are compared with
 # CCTP_MIN_FINALITY_THRESHOLD. The reporter must also accept the route's Yaho and, when DISPATCHER_ADDRESS is set in
@@ -1256,7 +1280,12 @@ check_cctp_pair() {
   CHECKING_CCTP=true
   CCTP_FIXES=()
   CCTP_UNREAD=0
+  CCTP_NOCODE=""
   echo "🔎 CCTP pair: cctpReporter $reporter (reporter chain), cctpAdapter $adapter (adapter chain)"
+  _cctp_code cctpReporter reporter "$reporter" "correct cctpReporter in $ROUTE_FILE"
+  _cctp_code cctpAdapter adapter "$adapter" "correct cctpAdapter in $ROUTE_FILE"
+  _cctp_code CCTP_REPORTER_TRANSMITTER reporter "$CCTP_REPORTER_TRANSMITTER" "correct CCTP_REPORTER_TRANSMITTER (.env or the shell)"
+  _cctp_code CCTP_ADAPTER_TRANSMITTER adapter "$CCTP_ADAPTER_TRANSMITTER" "correct CCTP_ADAPTER_TRANSMITTER (.env or the shell)"
   # The adapter stores its reporter as bytes32(uint256(uint160(reporter))).
   word="0x000000000000000000000000${reporter#0x}"
   _cctp_expect "cctpReporter domains($ADAPTER_ID)" reporter "$reporter" "uint32,bool" "$CCTP_ADAPTER_DOMAIN true" \
@@ -1291,8 +1320,13 @@ check_cctp_pair() {
   fi
   CHECKING_CCTP=false
   if ((${#CCTP_FIXES[@]} > 0)); then
-    echo "❌ CCTP pair check failed: ${#CCTP_FIXES[@]} value(s) differ. Both contracts are deployed and recorded in"
-    echo "   $ROUTE_FILE. Correct each:"
+    if [[ -n "$CCTP_NOCODE" ]]; then
+      echo "❌ CCTP pair check failed: ${#CCTP_FIXES[@]} difference(s), an address without code among them. Both contracts"
+      echo "   stay recorded in $ROUTE_FILE. Correct each:"
+    else
+      echo "❌ CCTP pair check failed: ${#CCTP_FIXES[@]} value(s) differ. Both contracts are deployed and recorded in"
+      echo "   $ROUTE_FILE. Correct each:"
+    fi
     printf '     %s\n' "${CCTP_FIXES[@]}"
     if ((CCTP_UNREAD > 0)); then
       echo "   $CCTP_UNREAD other read(s) got no answer and are NOT CHECKED."
