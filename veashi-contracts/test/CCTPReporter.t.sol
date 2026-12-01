@@ -349,6 +349,46 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertEq(cctpTransmitter.usedNonces(bytes32(0)), 1);
     }
 
+    /// A2: every error selector and event topic against its literal A2 signature, with the topic count, the indexed
+    /// values and the data of real logs, so a changed parameter type or `indexed` flag fails here (the other tests
+    /// take selectors and topics from the contract itself).
+    function test_ErrorsAndEventsMatchA2() public {
+        assertEq(CCTPReporter.ChainIdNotSupported.selector, bytes4(keccak256("ChainIdNotSupported(uint256)")));
+        assertEq(CCTPReporter.InvalidChainId.selector, bytes4(keccak256("InvalidChainId(uint256)")));
+        assertEq(CCTPReporter.InvalidDomain.selector, bytes4(keccak256("InvalidDomain(uint32)")));
+        assertEq(CCTPReporter.InvalidFinalityThreshold.selector, bytes4(keccak256("InvalidFinalityThreshold(uint32)")));
+        assertEq(
+            CCTPReporter.InvalidMessageTransmitter.selector,
+            bytes4(keccak256("InvalidMessageTransmitter(address)"))
+        );
+
+        vm.recordLogs();
+        vm.startPrank(governor);
+        cctpReporter.setDomainByChainId(OPTIMISM, OPTIMISM_CCTP_DOMAIN);
+        cctpReporter.unsetDomainByChainId(OPTIMISM);
+        cctpReporter.setMinFinalityThreshold(1000);
+        vm.stopPrank();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 3);
+        for (uint256 i = 0; i < logs.length; i++) {
+            assertEq(logs[i].emitter, address(cctpReporter));
+        }
+        // event DomainSet(uint256 indexed chainId, uint32 indexed domain, bool isSet);
+        bool[2] memory isSet = [true, false];
+        uint32[2] memory domain = [OPTIMISM_CCTP_DOMAIN, 0];
+        for (uint256 i = 0; i < 2; i++) {
+            assertEq(logs[i].topics.length, 3, "DomainSet topics");
+            assertEq(logs[i].topics[0], keccak256("DomainSet(uint256,uint32,bool)"));
+            assertEq(logs[i].topics[1], bytes32(OPTIMISM));
+            assertEq(logs[i].topics[2], bytes32(uint256(domain[i])));
+            assertEq(logs[i].data, abi.encode(isSet[i]));
+        }
+        // event MinFinalityThresholdSet(uint32 threshold);
+        assertEq(logs[2].topics.length, 1, "MinFinalityThresholdSet topics");
+        assertEq(logs[2].topics[0], keccak256("MinFinalityThresholdSet(uint32)"));
+        assertEq(logs[2].data, abi.encode(uint32(1000)));
+    }
+
     // ---------- TA8: a transmitter that calls back inside sendMessage ----------
 
     /// TA8: re-entering the gateway's dispatch from inside `sendMessage` reverts `NestedDispatch`.

@@ -584,6 +584,50 @@ contract VACCTPAdapterTest is VeashiTestBase {
         return new CCTPAdapter(transmitter, governor_);
     }
 
+    /// A2: every error selector and event topic against its literal A2 signature, with the topic count, the indexed
+    /// values and the data of real logs, so a changed parameter type or `indexed` flag fails here (the other tests
+    /// take selectors and topics from the contract itself).
+    function test_ErrorsAndEventsMatchA2() public {
+        assertEq(CCTPAdapter.NotMessageTransmitter.selector, bytes4(keccak256("NotMessageTransmitter(address)")));
+        assertEq(
+            CCTPAdapter.UnauthorizedCCTPReceive.selector,
+            bytes4(keccak256("UnauthorizedCCTPReceive(uint32,bytes32)"))
+        );
+        assertEq(CCTPAdapter.FinalityTooLow.selector, bytes4(keccak256("FinalityTooLow(uint32,uint32)")));
+        assertEq(CCTPAdapter.InvalidPayload.selector, bytes4(keccak256("InvalidPayload()")));
+        assertEq(CCTPAdapter.InvalidChainId.selector, bytes4(keccak256("InvalidChainId(uint256)")));
+        assertEq(CCTPAdapter.InvalidDomain.selector, bytes4(keccak256("InvalidDomain(uint32)")));
+        assertEq(CCTPAdapter.InvalidFinalityThreshold.selector, bytes4(keccak256("InvalidFinalityThreshold(uint32)")));
+        assertEq(CCTPAdapter.ZeroReporter.selector, bytes4(keccak256("ZeroReporter()")));
+        assertEq(CCTPAdapter.SourceAlreadySet.selector, bytes4(keccak256("SourceAlreadySet(uint256,uint32)")));
+        assertEq(CCTPAdapter.SourceNotSet.selector, bytes4(keccak256("SourceNotSet(uint32)")));
+        assertEq(
+            CCTPAdapter.InvalidMessageTransmitter.selector,
+            bytes4(keccak256("InvalidMessageTransmitter(address)"))
+        );
+
+        vm.recordLogs();
+        vm.startPrank(governor);
+        adapter.setReporterByChain(OPTIMISM, OPTIMISM_CCTP_DOMAIN, opReporter, 1000);
+        adapter.unsetReporterByDomain(OPTIMISM_CCTP_DOMAIN);
+        vm.stopPrank();
+        Vm.Log[] memory logs = vm.getRecordedLogs();
+        assertEq(logs.length, 2);
+        // event ReporterSet(uint256 indexed chainId, uint32 indexed domain, address indexed reporter,
+        //     uint32 minFinalityThreshold);
+        address[2] memory reporter = [opReporter, address(0)];
+        uint32[2] memory threshold = [uint32(1000), 0];
+        for (uint256 i = 0; i < logs.length; i++) {
+            assertEq(logs[i].emitter, address(adapter));
+            assertEq(logs[i].topics.length, 4, "ReporterSet topics");
+            assertEq(logs[i].topics[0], keccak256("ReporterSet(uint256,uint32,address,uint32)"));
+            assertEq(logs[i].topics[1], bytes32(OPTIMISM));
+            assertEq(logs[i].topics[2], bytes32(uint256(OPTIMISM_CCTP_DOMAIN)));
+            assertEq(logs[i].topics[3], _pad(reporter[i]));
+            assertEq(logs[i].data, abi.encode(threshold[i]));
+        }
+    }
+
     // ---------- TA1: the mock's receive side is Circle's ----------
 
     /// TA1: the mock refuses what Circle's `receiveMessage` refuses (MessageTransmitterV2.sol:271-321), reverts (nonce
