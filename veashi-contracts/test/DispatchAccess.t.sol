@@ -139,6 +139,7 @@ contract DispatchAccessTest is VeashiTestBase {
         assertEq(deBridgeGate.lastDstChainId(), STORY_DEBRIDGE_ID);
         assertEq(axelarGateway.calls(), 1);
         assertEq(veaInbox.count(), 1);
+        assertEq(cctpTransmitter.sends(), 1);
     }
 
     function test_GatewayRefusesNestedDispatch() public {
