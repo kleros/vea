@@ -416,6 +416,25 @@ contract VACCTPAdapterTest is VeashiTestBase {
         assertEq(adapter.getHash(ARBITRUM, ID + 1), HASH, "control: stored");
     }
 
+    /// RA12, last clause: neither governor setter makes an external call (the adapter's only other one is
+    /// `localDomain()` in its constructor). Only the setter call is recorded.
+    function test_SettersMakeNoExternalCall() public {
+        bytes[2] memory calls = [
+            abi.encodeCall(CCTPAdapter.setReporterByChain, (OPTIMISM, OPTIMISM_CCTP_DOMAIN, opReporter, 2000)),
+            abi.encodeCall(CCTPAdapter.unsetReporterByDomain, (OPTIMISM_CCTP_DOMAIN))
+        ];
+        for (uint256 i = 0; i < calls.length; i++) {
+            vm.startStateDiffRecording();
+            vm.prank(governor);
+            (bool success, ) = address(adapter).call(calls[i]);
+            VmSafe.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
+            assertTrue(success, "setter failed");
+            _assertNoCallFrom(accesses, address(adapter));
+        }
+        (, bool isSet) = adapter.sourceDomains(OPTIMISM);
+        assertFalse(isSet);
+    }
+
     // ---------- setters (RA7-RA9) ----------
 
     /// RA7: every refusal of `setReporterByChain`; nothing is written.
@@ -798,10 +817,10 @@ contract VACCTPAdapterTest is VeashiTestBase {
                 kind == VmSafe.AccountAccessKind.StaticCall ||
                 kind == VmSafe.AccountAccessKind.DelegateCall ||
                 kind == VmSafe.AccountAccessKind.CallCode;
-            if (isCall && accesses[i].accessor == caller) revert("handler made an external call");
+            if (isCall && accesses[i].accessor == caller) revert("made an external call");
             if (isCall && accesses[i].account == caller) handled++;
         }
-        assertEq(handled, 1, "the handler ran once");
+        assertEq(handled, 1, "called once");
     }
 
     function _sentMessage(Vm.Log[] memory logs, address emitter) internal pure returns (bytes memory message) {

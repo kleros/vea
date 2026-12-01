@@ -140,6 +140,27 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertGe(reads, 3, "reporter reads recorded");
     }
 
+    /// RA12, last clause: no governor setter makes an external call (the reporter's only other one is `localDomain()`
+    /// in its constructor). Only the setter call is recorded.
+    function test_SettersMakeNoExternalCall() public {
+        bytes[3] memory calls = [
+            abi.encodeCall(CCTPReporter.setDomainByChainId, (OPTIMISM, OPTIMISM_CCTP_DOMAIN)),
+            abi.encodeCall(CCTPReporter.setMinFinalityThreshold, (1000)),
+            abi.encodeCall(CCTPReporter.unsetDomainByChainId, (OPTIMISM))
+        ];
+        for (uint256 i = 0; i < calls.length; i++) {
+            vm.startStateDiffRecording();
+            vm.prank(governor);
+            (bool success, ) = address(cctpReporter).call(calls[i]);
+            VmSafe.AccountAccess[] memory accesses = vm.stopAndReturnStateDiff();
+            assertTrue(success, "setter failed");
+            _assertNoCallFrom(accesses, address(cctpReporter));
+        }
+        (, bool isSet) = cctpReporter.domains(OPTIMISM);
+        assertFalse(isSet);
+        assertEq(cctpReporter.minFinalityThreshold(), 1000);
+    }
+
     // ---------- constructor ----------
 
     /// RA1/RA2: the constructor reads the local domain and emits the threshold.
@@ -461,6 +482,17 @@ contract VACCTPReporterTest is VeashiTestBase {
         for (uint256 i = 0; i < accesses.length; i++) {
             assertFalse(accesses[i].account == target && _isCall(accesses[i].kind), "called the transmitter");
         }
+    }
+
+    /// @dev `caller` was called once and made no call, static call or delegate call of its own.
+    function _assertNoCallFrom(VmSafe.AccountAccess[] memory accesses, address caller) internal pure {
+        uint256 entered;
+        for (uint256 i = 0; i < accesses.length; i++) {
+            if (!_isCall(accesses[i].kind)) continue;
+            assertFalse(accesses[i].accessor == caller, "made an external call");
+            if (accesses[i].account == caller) entered++;
+        }
+        assertEq(entered, 1, "called once");
     }
 
     function _isCall(VmSafe.AccountAccessKind kind) internal pure returns (bool) {
