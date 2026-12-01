@@ -203,6 +203,17 @@ contract FalseMessageHandler is IMessageHandlerV2 {
     }
 }
 
+/// @dev Code that does not answer `localDomain()`: every call reverts `NotATransmitterCall(selector)` with the selector
+/// it was called with, so a constructor test can tell the failed `localDomain()` read from any other revert (an empty
+/// revert could come from anywhere).
+contract NotATransmitter {
+    error NotATransmitterCall(bytes4 selector);
+
+    fallback() external {
+        revert NotATransmitterCall(msg.sig);
+    }
+}
+
 /// @dev A handler that records `usedNonces(nonce)` of its caller as seen from inside the handler call, to show the
 /// mock marks the nonce used BEFORE it calls the handler (Circle MessageTransmitterV2.sol:220-221, before :224).
 /// It returns true, so what it records is kept.

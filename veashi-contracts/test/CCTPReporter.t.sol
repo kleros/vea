@@ -14,7 +14,7 @@ import {PaidReporter} from "../src/adapters/PaidReporter.sol";
 import {CCTPReporter} from "../src/adapters/cctp/CCTPReporter.sol";
 import {IMessageTransmitterV2} from "../src/adapters/cctp/interfaces/IMessageTransmitterV2.sol";
 import {VeashiTestBase} from "./utils/VeashiTestBase.sol";
-import {CCTPMessageV2, MockMessageTransmitterV2, ReentrantMessageTransmitter} from "./utils/CCTPMocks.sol";
+import {CCTPMessageV2, MockMessageTransmitterV2, NotATransmitter, ReentrantMessageTransmitter} from "./utils/CCTPMocks.sol";
 
 /// @notice SPEC A3/A4 TA3, TA8: what CCTPReporter hands Circle, its target map, its finality and its roles.
 contract VACCTPReporterTest is VeashiTestBase {
@@ -207,7 +207,17 @@ contract VACCTPReporterTest is VeashiTestBase {
         address noCode = makeAddr("noCode");
         vm.expectRevert(abi.encodeWithSelector(CCTPReporter.InvalidMessageTransmitter.selector, noCode));
         this.deployReporter(noCode, 2000, governor);
-        // Code without `localDomain()`: the read in the constructor fails.
+        // Code without `localDomain()`: the read in the constructor fails and its revert comes back unchanged. The
+        // stub's revert names the selector it was called with, so this is the read and not some other revert.
+        address stub = address(new NotATransmitter());
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                NotATransmitter.NotATransmitterCall.selector,
+                IMessageTransmitterV2.localDomain.selector
+            )
+        );
+        this.deployReporter(stub, 2000, governor);
+        // Code with no fallback at all reverts without data (RA1); alone, this line would pass on any empty revert.
         vm.expectRevert(bytes(""));
         this.deployReporter(address(gateway), 2000, governor);
         vm.expectRevert(Governed.ZeroGovernor.selector);
