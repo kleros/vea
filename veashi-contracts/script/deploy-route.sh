@@ -9,6 +9,7 @@ set -euo pipefail
 #   deploy:          --hashi --lz --vea --ccip --debridge --axelar --cctp (any of them)
 #   --set-dispatcher point every reporter of the route at DISPATCHER_ADDRESS
 #   --handover       move every governed contract of the route to GOVERNOR_ADDRESS
+#   --check-cctp     read the recorded CCTP pair on both chains (no signer, no forge, nothing sent)
 #
 # Signing (README, Signing): DEPLOYER_KEY from the shell or .env (no signer flag), or DEPLOYER_ADDRESS with exactly
 # one of --account <name>, --keystore <file> (each with an optional --password-file <file>) or --unlocked (anvil).
@@ -31,6 +32,7 @@ USE_CCTP=false
 
 MODE_SET_DISPATCHER=false
 MODE_HANDOVER=false
+MODE_CHECK_CCTP=false
 NO_VERIFY=false
 
 # Signer: raw (DEPLOYER_KEY, no flag), account, keystore or unlocked. Each flag is counted so a repeat is refused.
@@ -75,7 +77,8 @@ usage() {
 Usage: script/deploy-route.sh --reporter-chain <rpc> --adapter-chain <rpc> [signer] [options] <bridges | mode>
 
 Bridges (deploy, any of): --hashi --lz --vea --ccip --debridge --axelar --cctp
-Modes (exactly one, no bridge flags): --set-dispatcher | --handover
+Modes (exactly one, no bridge flags): --set-dispatcher | --handover | --check-cctp
+  --check-cctp reads the recorded CCTP pair on both chains: no signer flag, no forge, nothing sent
 Signer (at most one; README, Signing):
   (none)                                DEPLOYER_KEY, a raw key in the shell or .env
   --account <name>                      keystore ~/.foundry/keystores/<name>; signs as DEPLOYER_ADDRESS
@@ -170,6 +173,7 @@ while [[ $# -gt 0 ]]; do
     --cctp) USE_CCTP=true; shift ;;
     --set-dispatcher) MODE_SET_DISPATCHER=true; shift ;;
     --handover) MODE_HANDOVER=true; shift ;;
+    --check-cctp) MODE_CHECK_CCTP=true; shift ;;
     --no-verify) NO_VERIFY=true; shift ;;
     --lightbulb)
       echo "❌ --lightbulb was removed: the Switch cannot dispatch through PR #529 reporters (it is not a VouchedDispatcher); script/lightbulb/*.s.sol remain for manual use"
@@ -217,17 +221,18 @@ $USE_CCTP && BRIDGES+=(cctp)
 MODES=0
 $MODE_SET_DISPATCHER && MODES=$((MODES + 1))
 $MODE_HANDOVER && MODES=$((MODES + 1))
+$MODE_CHECK_CCTP && MODES=$((MODES + 1))
 
 if ((MODES > 1)); then
-  echo "❌ --set-dispatcher and --handover are separate runs: pass one of them"
+  echo "❌ --set-dispatcher, --handover and --check-cctp are separate runs: pass one of them"
   exit 1
 fi
 if ((MODES == 1 && ${#BRIDGES[@]} > 0)); then
-  echo "❌ a mode flag (--set-dispatcher / --handover) cannot be combined with bridge flags"
+  echo "❌ a mode flag (--set-dispatcher / --handover / --check-cctp) cannot be combined with bridge flags"
   exit 1
 fi
 if ((MODES == 0 && ${#BRIDGES[@]} == 0)); then
-  echo "❌ pass at least one bridge flag (--hashi / --lz / --vea / --ccip / --debridge / --axelar / --cctp) or one mode (--set-dispatcher / --handover)"
+  echo "❌ pass at least one bridge flag (--hashi / --lz / --vea / --ccip / --debridge / --axelar / --cctp) or one mode (--set-dispatcher / --handover / --check-cctp)"
   exit 1
 fi
 
@@ -252,6 +257,10 @@ for pair in "--account:$N_ACCOUNT" "--keystore:$N_KEYSTORE" "--unlocked:$N_UNLOC
     exit 1
   fi
 done
+if $MODE_CHECK_CCTP && ((N_ACCOUNT + N_KEYSTORE + N_UNLOCKED + N_PASSWORD_FILE > 0)); then
+  echo "❌ --check-cctp only reads: pass no signer flag (--account, --keystore, --password-file, --unlocked)"
+  exit 1
+fi
 if ((N_ACCOUNT + N_KEYSTORE + N_UNLOCKED > 1)); then
   given=()
   ((N_ACCOUNT == 0)) || given+=(--account)
@@ -404,7 +413,10 @@ fi
 # ----------------------------
 # Preflight
 # ----------------------------
-for tool in forge cast jq; do
+# --check-cctp never runs forge, so it does not need it.
+TOOLS=(cast jq)
+$MODE_CHECK_CCTP || TOOLS+=(forge)
+for tool in "${TOOLS[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || { echo "❌ $tool not found on PATH"; exit 1; }
 done
 
@@ -471,7 +483,9 @@ fi
 # Lower case without ${x,,}, which bash 3.2 (macOS) lacks.
 _lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 # DEPLOYER_ADDRESS is printed only once it is an address: a key pasted there by mistake is never echoed.
-DEPLOYER="$(_env_get DEPLOYER_ADDRESS)" || exit 1
+# --check-cctp signs nothing: it needs no signer and no DEPLOYER_ADDRESS.
+DEPLOYER=""
+$MODE_CHECK_CCTP || DEPLOYER="$(_env_get DEPLOYER_ADDRESS)" || exit 1
 if [[ -n "$DEPLOYER" ]]; then
   if [[ ! "$DEPLOYER" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
     echo "❌ DEPLOYER_ADDRESS is not an address, 0x and 40 hex digits (value not shown)"
@@ -484,7 +498,10 @@ if [[ -n "$DEPLOYER" ]]; then
   # forge sees the address checked here: a blank shell value would otherwise hide the one in .env from forge.
   export DEPLOYER_ADDRESS="$DEPLOYER"
 fi
-if [[ "$SIGNER_MODE" == raw ]]; then
+if $MODE_CHECK_CCTP; then
+  SIGNER_DESC="none (--check-cctp only reads)"
+  DEPLOYER_DESC="none (--check-cctp only reads)"
+elif [[ "$SIGNER_MODE" == raw ]]; then
   # forge reads a shell value before .env, and a blank one in the shell hides the key in .env.
   if [[ -n "${DEPLOYER_KEY+x}" ]]; then
     if [[ -z "${DEPLOYER_KEY:+x}" ]]; then
@@ -564,7 +581,7 @@ NO_CACHE_ADAPTER=false
 if [[ "$SIGNER_MODE" == unlocked ]]; then
   NO_CACHE_REPORTER=true
   NO_CACHE_ADAPTER=true
-else
+elif ! $MODE_CHECK_CCTP; then
   if cast rpc --rpc-url "$REPORTER_CHAIN" anvil_nodeInfo >/dev/null 2>&1; then NO_CACHE_REPORTER=true; fi
   if cast rpc --rpc-url "$ADAPTER_CHAIN" anvil_nodeInfo >/dev/null 2>&1; then NO_CACHE_ADAPTER=true; fi
 fi
@@ -674,6 +691,7 @@ STEP_RUN_SIG=""
 INTERRUPTED=false
 STEP_FORGE_OK=false
 VERIFYING=false
+CHECKING_CCTP=false
 
 _cleanup_backup() {
   [[ -n "$STEP_BACKUP" ]] && rm -f "$STEP_BACKUP"
@@ -769,6 +787,12 @@ _on_signal() {
   if [[ -n "$STEP_NAME" ]]; then
     return 0
   fi
+  if $CHECKING_CCTP; then
+    echo "❌ interrupted during the CCTP pair check: the pair is NOT CHECKED. Both contracts are recorded in $ROUTE_FILE;"
+    echo "   check them (no signer, nothing sent) with: $(_check_cctp_cmd)"
+    print_unverified
+    exit 130
+  fi
   if $VERIFYING; then
     echo "❌ interrupted during verification: the route is deployed; verify the rest with forge verify-contract"
   else
@@ -845,6 +869,9 @@ run_step() {
   if $INTERRUPTED; then
     echo "❌ interrupted after $target completed on the $side chain: $ROUTE_FILE keeps its result"
     echo "   Finish the remaining steps with forge script (README)."
+    if [[ "$target" == *DeployCCTP* ]]; then
+      echo "   The CCTP pair is not checked yet: once both CCTP steps are done, run $(_check_cctp_cmd)"
+    fi
     print_unverified
     exit 130
   fi
@@ -1004,7 +1031,8 @@ check_vea_pair() {
 CCTP_KEYS=(CCTP_REPORTER_TRANSMITTER CCTP_ADAPTER_TRANSMITTER CCTP_REPORTER_DOMAIN CCTP_ADAPTER_DOMAIN
   CCTP_MIN_FINALITY_THRESHOLD)
 read_cctp_env() {
-  local k v
+  local k v flag=--cctp
+  $MODE_CHECK_CCTP && flag=--check-cctp
   for k in "${CCTP_KEYS[@]}"; do
     # A key exported blank is a mistake, not "use .env": _env_get would fall back to the .env value.
     if [[ -n "${!k+x}" && -z "${!k}" ]]; then
@@ -1013,7 +1041,7 @@ read_cctp_env() {
     fi
     v="$(_env_get "$k")" || exit 1
     if [[ -z "$v" ]]; then
-      echo "❌ --cctp needs $k in .env or the shell"
+      echo "❌ $flag needs $k in .env or the shell"
       exit 1
     fi
     if [[ "$k" == *_TRANSMITTER ]]; then
@@ -1025,35 +1053,56 @@ read_cctp_env() {
   done
 }
 
+# The read-only command that checks the recorded CCTP pair again (no signer, no forge, nothing sent).
+_check_cctp_cmd() {
+  printf 'script/deploy-route.sh --reporter-chain %s --adapter-chain %s --check-cctp' "$REPORTER_CHAIN" "$ADAPTER_CHAIN"
+}
+
 # One view of the CCTP pair check: `sig` on `addr` on the `side` chain must return exactly the ABI encoding of `want`
 # (space-separated values of the comma-separated `types`). Raw return data is compared, so a domain 0 and cast's
-# number formatting need no special case; a failed or empty call fails.
+# number formatting need no special case. A public RPC can lag or fail a read just after a deploy, so a failed read
+# and a differing value are both read again (5 tries, 3 s apart) before they count. A value that still differs adds
+# `fix` to CCTP_FIXES; a read that never returned a value counts in CCTP_UNREAD (not checked, not a mismatch).
+CCTP_TRIES=5
+CCTP_FIXES=()
+CCTP_UNREAD=0
 _cctp_expect() {
-  local label="$1" side="$2" addr="$3" types="$4" want_text="$5" want got shown
-  shift 5
+  local label="$1" side="$2" addr="$3" types="$4" want_text="$5" fix="$6" want got shown seen="" try
+  shift 6
   local -a want_vals=()
   read -r -a want_vals <<<"$want_text"
   if ! want="$(cast abi-encode "f($types)" "${want_vals[@]}" 2>/dev/null)"; then
     echo "❌ CCTP pair check: $label: cannot encode the expected ($types) $want_text"
+    CCTP_FIXES+=("$label: the expected value does not encode as ($types): correct the .env key it comes from")
     return 1
   fi
-  if ! got="$(cast call --rpc-url "$(_rpc "$side")" "$addr" "$@" 2>/dev/null)" || [[ ! "$got" =~ ^0x[0-9a-fA-F]+$ ]]; then
-    echo "❌ CCTP pair check: $label: the call to $addr failed on the $side chain"
-    return 1
+  for ((try = 1; try <= CCTP_TRIES; try++)); do
+    if got="$(cast call --rpc-url "$(_rpc "$side")" "$addr" "$@" 2>/dev/null)" && [[ "$got" =~ ^0x[0-9a-fA-F]+$ ]]; then
+      if [[ "$(_lower "$got")" == "$(_lower "$want")" ]]; then
+        echo "   OK $label: $want_text"
+        return 0
+      fi
+      seen="$got"
+    fi
+    if ((try < CCTP_TRIES)); then sleep 3; fi
+  done
+  if [[ -n "$seen" ]]; then
+    shown="$(cast abi-decode "f()($types)" "$seen" 2>/dev/null | tr '\n' ' ')" || shown=""
+    shown="${shown% }"
+    echo "❌ CCTP pair check: $label on the $side chain is ${shown:-$seen}, expected $want_text ($CCTP_TRIES reads)"
+    CCTP_FIXES+=("$label: $fix")
+  else
+    echo "❌ CCTP pair check: $label: no answer from $addr on the $side chain after $CCTP_TRIES tries (NOT CHECKED)"
+    CCTP_UNREAD=$((CCTP_UNREAD + 1))
   fi
-  if [[ "$(_lower "$got")" != "$(_lower "$want")" ]]; then
-    shown="$(cast abi-decode "f()($types)" "$got" 2>/dev/null | tr '\n' ' ')" || shown=""
-    echo "❌ CCTP pair check: $label on the $side chain is ${shown:-$got}, expected $want_text"
-    return 1
-  fi
-  echo "   OK $label: $want_text"
+  return 1
 }
 
-# The CCTP pair across both chains, after its steps: each deploy script reads back only its own chain. Nothing on
-# chain ties the adapter's minimum to the reporter's threshold, so both are compared with CCTP_MIN_FINALITY_THRESHOLD.
-# Any mismatch fails the run; the contracts stay recorded in the route file.
+# The CCTP pair across both chains, after its steps or alone with --check-cctp: each deploy script reads back only
+# its own chain. Nothing on chain ties the adapter's minimum to the reporter's threshold, so both are compared with
+# CCTP_MIN_FINALITY_THRESHOLD. Exits 0 only when every comparison passed; the contracts stay recorded either way.
 check_cctp_pair() {
-  local reporter adapter word mismatch=0
+  local reporter adapter word
   reporter="$(jq -r '.cctpReporter // empty' "$ROUTE_FILE" 2>/dev/null)" || reporter=""
   adapter="$(jq -r '.cctpAdapter // empty' "$ROUTE_FILE" 2>/dev/null)" || adapter=""
   if [[ ! "$reporter" =~ ^0x[0-9a-fA-F]{40}$ || ! "$adapter" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
@@ -1061,31 +1110,63 @@ check_cctp_pair() {
     print_unverified
     exit 1
   fi
+  CHECKING_CCTP=true
+  CCTP_FIXES=()
+  CCTP_UNREAD=0
   echo "🔎 CCTP pair: cctpReporter $reporter (reporter chain), cctpAdapter $adapter (adapter chain)"
   # The adapter stores its reporter as bytes32(uint256(uint160(reporter))).
   word="0x000000000000000000000000${reporter#0x}"
-  _cctp_expect "cctpReporter domains($ADAPTER_ID)" reporter "$reporter" "uint32,bool" \
-    "$CCTP_ADAPTER_DOMAIN true" "domains(uint256)" "$ADAPTER_ID" || mismatch=1
+  _cctp_expect "cctpReporter domains($ADAPTER_ID)" reporter "$reporter" "uint32,bool" "$CCTP_ADAPTER_DOMAIN true" \
+    "governor: cctpReporter setDomainByChainId($ADAPTER_ID, $CCTP_ADAPTER_DOMAIN)" \
+    "domains(uint256)" "$ADAPTER_ID" || true
   _cctp_expect "cctpAdapter sources($CCTP_REPORTER_DOMAIN)" adapter "$adapter" "uint256,bytes32,uint32" \
-    "$REPORTER_ID $word $CCTP_MIN_FINALITY_THRESHOLD" "sources(uint32)" "$CCTP_REPORTER_DOMAIN" || mismatch=1
-  _cctp_expect "cctpReporter minFinalityThreshold()" reporter "$reporter" "uint32" \
-    "$CCTP_MIN_FINALITY_THRESHOLD" "minFinalityThreshold()" || mismatch=1
-  _cctp_expect "cctpReporter MESSAGE_TRANSMITTER()" reporter "$reporter" "address" \
-    "$CCTP_REPORTER_TRANSMITTER" "MESSAGE_TRANSMITTER()" || mismatch=1
-  _cctp_expect "cctpAdapter MESSAGE_TRANSMITTER()" adapter "$adapter" "address" \
-    "$CCTP_ADAPTER_TRANSMITTER" "MESSAGE_TRANSMITTER()" || mismatch=1
+    "$REPORTER_ID $word $CCTP_MIN_FINALITY_THRESHOLD" \
+    "governor: cctpAdapter setReporterByChain($REPORTER_ID, $CCTP_REPORTER_DOMAIN, $reporter, $CCTP_MIN_FINALITY_THRESHOLD), after unsetReporterByDomain(<domain>) when the domain or the chain id is mapped to another (README, CCTP)" \
+    "sources(uint32)" "$CCTP_REPORTER_DOMAIN" || true
+  _cctp_expect "cctpReporter minFinalityThreshold()" reporter "$reporter" "uint32" "$CCTP_MIN_FINALITY_THRESHOLD" \
+    "governor: cctpReporter setMinFinalityThreshold($CCTP_MIN_FINALITY_THRESHOLD)" "minFinalityThreshold()" || true
+  _cctp_expect "cctpReporter MESSAGE_TRANSMITTER()" reporter "$reporter" "address" "$CCTP_REPORTER_TRANSMITTER" \
+    "immutable: redeploy that contract (then the adapter, which trusts it), unless CCTP_REPORTER_TRANSMITTER is the wrong one" \
+    "MESSAGE_TRANSMITTER()" || true
+  _cctp_expect "cctpAdapter MESSAGE_TRANSMITTER()" adapter "$adapter" "address" "$CCTP_ADAPTER_TRANSMITTER" \
+    "immutable: redeploy that contract, unless CCTP_ADAPTER_TRANSMITTER is the wrong one" \
+    "MESSAGE_TRANSMITTER()" || true
   _cctp_expect "CCTP_REPORTER_TRANSMITTER localDomain()" reporter "$CCTP_REPORTER_TRANSMITTER" "uint32" \
-    "$CCTP_REPORTER_DOMAIN" "localDomain()" || mismatch=1
+    "$CCTP_REPORTER_DOMAIN" "CCTP_REPORTER_DOMAIN or CCTP_REPORTER_TRANSMITTER in .env is wrong: correct it, then check again" \
+    "localDomain()" || true
   _cctp_expect "CCTP_ADAPTER_TRANSMITTER localDomain()" adapter "$CCTP_ADAPTER_TRANSMITTER" "uint32" \
-    "$CCTP_ADAPTER_DOMAIN" "localDomain()" || mismatch=1
-  if [[ "$mismatch" != 0 ]]; then
-    echo "❌ CCTP pair check failed. Both contracts are deployed and recorded in $ROUTE_FILE: correct them with the"
-    echo "   governor setters (setDomainByChainId, setMinFinalityThreshold, setReporterByChain), or redeploy (README, CCTP)"
+    "$CCTP_ADAPTER_DOMAIN" "CCTP_ADAPTER_DOMAIN or CCTP_ADAPTER_TRANSMITTER in .env is wrong: correct it, then check again" \
+    "localDomain()" || true
+  CHECKING_CCTP=false
+  if ((${#CCTP_FIXES[@]} > 0)); then
+    echo "❌ CCTP pair check failed: ${#CCTP_FIXES[@]} value(s) differ. Both contracts are deployed and recorded in"
+    echo "   $ROUTE_FILE. Correct each:"
+    printf '     %s\n' "${CCTP_FIXES[@]}"
+    if ((CCTP_UNREAD > 0)); then
+      echo "   $CCTP_UNREAD other read(s) got no answer and are NOT CHECKED."
+    fi
+    echo "   Then check the pair again (no signer, nothing sent): $(_check_cctp_cmd)"
+    print_unverified
+    exit 1
+  fi
+  if ((CCTP_UNREAD > 0)); then
+    echo "❌ CCTP pair NOT CHECKED: $CCTP_UNREAD read(s) got no answer after $CCTP_TRIES tries; no value read differed."
+    echo "   Both contracts are deployed and recorded in $ROUTE_FILE. Check the pair once the RPCs answer (no signer,"
+    echo "   nothing sent): $(_check_cctp_cmd)"
     print_unverified
     exit 1
   fi
   echo "   CCTP pair OK"
 }
+
+# ----------------------------
+# --check-cctp: the recorded CCTP pair only, read-only
+# ----------------------------
+if $MODE_CHECK_CCTP; then
+  read_cctp_env
+  check_cctp_pair
+  exit 0
+fi
 
 # ----------------------------
 # --set-dispatcher
