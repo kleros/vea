@@ -116,7 +116,8 @@ abstract contract VeashiTestBase is Test {
         for (uint256 i = 0; i < reporters.length; i++) {
             vm.prank(governor);
             reporters[i].setDispatcher(address(gateway));
-            vm.deal(address(reporters[i]), 1 ether);
+            // CCTP charges no fee: its reporter holds nothing (D7), so every CCTP dispatch here runs at balance 0.
+            if (address(reporters[i]) != address(cctpReporter)) vm.deal(address(reporters[i]), 1 ether);
         }
     }
 

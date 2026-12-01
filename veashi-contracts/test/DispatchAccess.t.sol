@@ -83,21 +83,24 @@ contract DispatchAccessTest is VeashiTestBase {
         }
     }
 
-    /// Yaho's batch path passes several hashes; none is vouched for an arbitrary caller.
+    /// Yaho's batch path passes several hashes; none is vouched for an arbitrary caller (CCIP, and fee-free CCTP).
     function test_YahoBatchDispatchRevertsForArbitraryCaller() public {
-        (IHashiReporter[] memory r, IHashiAdapter[] memory a) = _one(0);
-        (, bytes32 firstHash, ) = _next(stranger, STORY, 1, receiver, "a", r, a);
-        uint256[] memory thresholds = new uint256[](2);
-        address[] memory receivers = new address[](2);
-        bytes[] memory data = new bytes[](2);
-        thresholds[0] = thresholds[1] = 1;
-        receivers[0] = receivers[1] = receiver;
-        data[0] = "a";
-        data[1] = "b";
+        uint256[2] memory indexes = [uint256(0), 5];
+        for (uint256 k = 0; k < indexes.length; k++) {
+            (IHashiReporter[] memory r, IHashiAdapter[] memory a) = _one(indexes[k]);
+            (, bytes32 firstHash, ) = _next(stranger, STORY, 1, receiver, "a", r, a);
+            uint256[] memory thresholds = new uint256[](2);
+            address[] memory receivers = new address[](2);
+            bytes[] memory data = new bytes[](2);
+            thresholds[0] = thresholds[1] = 1;
+            receivers[0] = receivers[1] = receiver;
+            data[0] = "a";
+            data[1] = "b";
 
-        vm.prank(stranger);
-        vm.expectRevert(abi.encodeWithSelector(IReporter.MessageNotVouched.selector, address(gateway), firstHash));
-        yaho.dispatchMessagesToAdapters(STORY, thresholds, receivers, data, r, a);
+            vm.prank(stranger);
+            vm.expectRevert(abi.encodeWithSelector(IReporter.MessageNotVouched.selector, address(gateway), firstHash));
+            yaho.dispatchMessagesToAdapters(STORY, thresholds, receivers, data, r, a);
+        }
     }
 
     function _assertGatewayDispatchSucceeds(uint256 i) internal {
@@ -214,22 +217,27 @@ contract DispatchAccessTest is VeashiTestBase {
         }
     }
 
+    /// A batch with one unvouched hash is refused (CCIP, and fee-free CCTP).
     function test_EveryHashOfABatchMustBeVouched() public {
         MockVoucher voucher = new MockVoucher();
         bytes32 vouched = keccak256("vouched");
         bytes32 other = keccak256("other");
         voucher.setVouched(vouched);
-        vm.prank(governor);
-        ccipReporter.setDispatcher(address(voucher));
         uint256[] memory ids = new uint256[](2);
         bytes32[] memory hashes = new bytes32[](2);
         hashes[0] = vouched;
         hashes[1] = other;
         ids[0] = yaho.calculateMessageId(block.chainid, address(yaho), vouched);
         ids[1] = yaho.calculateMessageId(block.chainid, address(yaho), other);
-        vm.prank(address(yaho));
-        vm.expectRevert(abi.encodeWithSelector(IReporter.MessageNotVouched.selector, address(voucher), other));
-        ccipReporter.dispatchMessages(STORY, IAdapter(adapters[0]), ids, hashes);
+        uint256[2] memory indexes = [uint256(0), 5];
+        for (uint256 k = 0; k < indexes.length; k++) {
+            Reporter reporter = reporters[indexes[k]];
+            vm.prank(governor);
+            reporter.setDispatcher(address(voucher));
+            vm.prank(address(yaho));
+            vm.expectRevert(abi.encodeWithSelector(IReporter.MessageNotVouched.selector, address(voucher), other));
+            reporter.dispatchMessages(STORY, IAdapter(adapters[indexes[k]]), ids, hashes);
+        }
     }
 
     function test_EmptyOrUnequalArraysRevert() public {
@@ -361,17 +369,20 @@ contract DispatchAccessTest is VeashiTestBase {
         assertEq(reporter.dispatcher(), address(gateway), "replacement not rolled back");
     }
 
-    /// Reporters are non-payable: a call with value is refused even from Yaho.
+    /// Reporters are non-payable: a call with value is refused even from Yaho (CCIP, and fee-free CCTP).
     function test_DispatchMessagesIsNonPayable() public {
         uint256[] memory ids = new uint256[](1);
         bytes32[] memory hashes = new bytes32[](1);
         vm.deal(address(yaho), 1 ether);
-        vm.prank(address(yaho));
-        (bool success, bytes memory ret) = address(ccipReporter).call{value: 1}(
-            abi.encodeCall(IReporter.dispatchMessages, (STORY, IAdapter(adapters[0]), ids, hashes))
-        );
-        assertFalse(success);
-        assertEq(ret.length, 0);
+        uint256[2] memory indexes = [uint256(0), 5];
+        for (uint256 k = 0; k < indexes.length; k++) {
+            vm.prank(address(yaho));
+            (bool success, bytes memory ret) = address(reporters[indexes[k]]).call{value: 1}(
+                abi.encodeCall(IReporter.dispatchMessages, (STORY, IAdapter(adapters[indexes[k]]), ids, hashes))
+            );
+            assertFalse(success);
+            assertEq(ret.length, 0);
+        }
     }
 
     // ---------- PRD 1.1: dispatchBlocks and HEADER_STORAGE are gone ----------
