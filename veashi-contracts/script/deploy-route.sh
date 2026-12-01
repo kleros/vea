@@ -314,15 +314,18 @@ _ambient_name() {
 # .env is read here first, in one checked pass to its end (the last line too, with or without a final newline). forge
 # stops loading .env at the first line it cannot parse, silently on forge 1.8.1, so every key below that line would be
 # unset for forge (YAHO_ADDRESS, YARU_ADDRESS, DISPATCHER_ADDRESS, the bridge keys) while this script, which reads the
-# file line by line, sees them. So every line must be blank, a # comment, or one [export ]KEY=VALUE whose value is
-# empty, one token of printable ASCII without quotes, backslashes or $ (forge substitutes $NAME and fails on some
-# forms), or one quoted string (no backslash or $ between double quotes), optionally followed by " # comment".
-# Anything else is refused by line number. awk prints only line numbers, key names and whether each DEPLOYER_KEY line
-# is blank: no value reaches this script.
+# file line by line, sees them. So every line, comments included, must hold only tabs and printable ASCII (forge stops
+# at a byte that is not UTF-8), and be blank, a # comment, or one [export ]KEY=VALUE whose value is empty, one token
+# without quotes, backslashes or $ (forge substitutes $NAME and fails on some forms), or one quoted string (no
+# backslash inside: forge reads \' as an escaped quote; no $ between double quotes), optionally followed by
+# " # comment". Anything else is refused by line number, and so is a file that ends in a space or tab with no final
+# newline (forge drops that last key). awk prints only line numbers, key names and whether each DEPLOYER_KEY line is
+# blank: no value reaches this script.
 # shellcheck disable=SC2016 # an awk program: its $ is awk's field operator, not a shell expansion
 _DOTENV_SCAN='{
   line = $0
   sub(/\r$/, "", line)
+  if (line ~ /[^\t -~]/) { print "bad " NR; next }
   if (line ~ /^[ \t]*$/ || line ~ /^[ \t]*#/) next
   if (!match(line, /^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_.]*[ \t]*=/)) { print "bad " NR; next }
   name = substr(line, 1, RLENGTH)
@@ -335,7 +338,7 @@ _DOTENV_SCAN='{
   if (rest != "" && rest !~ /^#/) {
     c = substr(rest, 1, 1)
     if (c == "\"") ok = match(rest, /^"[^"\\$]*"/)
-    else if (c == q) ok = match(rest, "^" q "[^" q "]*" q)
+    else if (c == q) ok = match(rest, "^" q "[^" q "]*" q) && !index(substr(rest, 1, RLENGTH), "\\")
     else {
       match(rest, /^[^ \t]+/)
       val = substr(rest, 1, RLENGTH)
@@ -348,7 +351,8 @@ _DOTENV_SCAN='{
   }
   print "name " name
   if (name == "DEPLOYER_KEY") print "key " ((val == "" || val == "\"\"" || val == q q) ? 0 : 1)
-}'
+}
+END { print "last " NR }'
 DOTENV_NAMES=()
 DOTENV_KEY_LINES=0
 DOTENV_KEY_NONBLANK=false
@@ -361,7 +365,13 @@ if [[ -e "$ROOT/.env" ]]; then
     echo "❌ .env could not be read to its end (awk failed): nothing was run"
     exit 1
   fi
+  # The last byte only (awk cannot tell whether the last line has a newline).
+  if ! last_byte="$(tail -c 1 "$ROOT/.env")"; then
+    echo "❌ .env could not be read to its end (tail failed): nothing was run"
+    exit 1
+  fi
   bad=()
+  last_line=0
   while IFS=' ' read -r kind item; do
     case "$kind" in
       bad) bad+=("$item") ;;
@@ -370,16 +380,24 @@ if [[ -e "$ROOT/.env" ]]; then
         DOTENV_KEY_LINES=$((DOTENV_KEY_LINES + 1))
         [[ "$item" == 0 ]] || DOTENV_KEY_NONBLANK=true
         ;;
+      last) last_line="$item" ;;
     esac
   done <<<"$scan"
   if ((${#bad[@]} > 0)); then
     if ((${#bad[@]} == 1)); then lines="line ${bad[*]}"; else lines="lines ${bad[*]}"; fi
-    echo "❌ .env $lines: not blank, a # comment, or one [export ]KEY=VALUE line (content not shown). The value must be"
-    echo "   empty, one token without spaces, quotes, backslashes or \$, or one quoted string (no backslash or \$ inside"
-    echo "   double quotes), optionally followed by \" # comment\". forge stops loading .env at the first line it cannot"
-    echo "   parse (without a warning on forge 1.8.1), so every key below it would be unset for forge."
-    exit 1
+    echo "❌ .env $lines: not blank, a # comment, or one [export ]KEY=VALUE line, or holds a byte that is not a tab or"
+    echo "   printable ASCII (content not shown). The value must be empty, one token without spaces, quotes, backslashes"
+    echo "   or \$, or one quoted string (no backslash inside, no \$ inside double quotes), optionally followed by"
+    echo "   \" # comment\". forge stops loading .env at the first line it cannot parse (without a warning on forge"
+    echo "   1.8.1), so every key below it would be unset for forge."
   fi
+  if [[ "$last_byte" == " " || "$last_byte" == $'\t' ]]; then
+    echo "❌ .env line $last_line, the last, ends in a space or tab with no final newline (content not shown): forge"
+    echo "   then drops that line's key (without a warning on forge 1.8.1). Remove the trailing blank or end the file"
+    echo "   with a newline."
+    bad+=("$last_line")
+  fi
+  ((${#bad[@]} == 0)) || exit 1
 fi
 
 ambient=()
