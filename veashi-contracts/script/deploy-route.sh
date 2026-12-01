@@ -1334,4 +1334,11 @@ fi
 
 verify_new_contracts
 
-echo "✅ Chain pair deployment complete. Next: deploy the gateway, then --set-dispatcher, then --handover (README)."
+# The next step depends on this run: with DISPATCHER_ADDRESS set, its reporters already dispatch through the gateway.
+DISPATCHER_SET="$(_dispatcher_address 2>/dev/null)" || DISPATCHER_SET=""
+if [[ -n "$DISPATCHER_SET" ]]; then
+  echo "✅ Chain pair deployment complete. Each reporter deployed in this run points at DISPATCHER_ADDRESS $DISPATCHER_SET."
+  echo "   Next: --handover, when the route moves to its governor (README)."
+else
+  echo "✅ Chain pair deployment complete. Next: deploy the gateway, then --set-dispatcher, then --handover (README)."
+fi

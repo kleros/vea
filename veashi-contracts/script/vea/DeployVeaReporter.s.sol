@@ -19,7 +19,7 @@ contract DeployVeaReporter is VeaInputs, DispatcherCheck {
         address adapter = _loadAddress(".veaAdapter");
         require(adapter != address(0), "veaAdapter is zero in deployment state");
         address yaho = _resolveYaho(true);
-        address keeper = _resolveKeeper(deployer);
+        address keeper = _resolveKeeper(deployer, false);
         address dispatcher = _optionalDispatcher(yaho);
 
         _startDeployerBroadcast();

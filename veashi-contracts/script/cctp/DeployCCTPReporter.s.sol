@@ -17,7 +17,7 @@ contract DeployCCTPReporter is CCTPInputs, DispatcherCheck {
 
         CCTPReporterInputs memory inputs = _cctpReporterInputs();
         address yaho = _resolveYaho(true);
-        address keeper = _resolveKeeper(deployer);
+        address keeper = _resolveKeeper(deployer, false);
         address dispatcher = _optionalDispatcher(yaho);
 
         _startDeployerBroadcast();

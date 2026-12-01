@@ -69,7 +69,8 @@ contract Preflight is
             console.log("OK cctp reporter inputs");
         }
 
-        _resolveKeeper(deployer);
+        // The keeper note concerns the reporters that charge a fee (HandOver lets the deployer keep a Vea or CCTP one).
+        _resolveKeeper(deployer, bridges.lz || bridges.ccip || bridges.deBridge || bridges.axelar);
 
         // The Yaho the reporters will accept: the existing one, or none yet when --hashi deploys it.
         address yaho = _tryResolveYaho();

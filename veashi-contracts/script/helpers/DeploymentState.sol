@@ -267,14 +267,16 @@ abstract contract DeploymentState is Script {
     }
 
     /// @dev KEEPER_ADDRESS, or the deployer when unset. The keeper receives every withdrawal of a paid reporter.
-    function _resolveKeeper(address deployer) internal view returns (address keeper) {
+    /// `paid`: the reporter charges a fee (LayerZero, CCIP, deBridge, Axelar); only then is a deployer keeper noted.
+    function _resolveKeeper(address deployer, bool paid) internal view returns (address keeper) {
         if (!_envSet("KEEPER_ADDRESS")) {
             keeper = deployer;
         } else {
             keeper = vm.envAddress("KEEPER_ADDRESS");
             require(keeper != address(0), "KEEPER_ADDRESS is zero");
         }
-        if (keeper == deployer) {
+        // HandOver lets the deployer stay keeper of a reporter that charges no fee (Vea, CCTP).
+        if (paid && keeper == deployer) {
             console.log("keeper is the deployer: HandOver refuses unless NEW_KEEPER or KEEP_DEPLOYER_KEEPER is set");
         }
     }

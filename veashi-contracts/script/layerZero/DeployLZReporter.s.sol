@@ -17,7 +17,7 @@ contract DeployLZReporter is LZInputs, DispatcherCheck {
 
         LZReporterInputs memory inputs = _lzReporterInputs();
         address yaho = _resolveYaho(true);
-        address keeper = _resolveKeeper(deployer);
+        address keeper = _resolveKeeper(deployer, true);
         address dispatcher = _optionalDispatcher(yaho);
 
         _startDeployerBroadcast();

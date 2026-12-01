@@ -14,7 +14,7 @@ contract DeployAxelarReporter is AxelarInputs, DispatcherCheck {
 
         AxelarReporterInputs memory inputs = _axelarReporterInputs();
         address yaho = _resolveYaho(true);
-        address keeper = _resolveKeeper(deployer);
+        address keeper = _resolveKeeper(deployer, true);
         address dispatcher = _optionalDispatcher(yaho);
 
         _startDeployerBroadcast();

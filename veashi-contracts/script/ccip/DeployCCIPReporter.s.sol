@@ -17,7 +17,7 @@ contract DeployCCIPReporter is CCIPInputs, DispatcherCheck {
 
         CCIPReporterInputs memory inputs = _ccipReporterInputs();
         address yaho = _resolveYaho(true);
-        address keeper = _resolveKeeper(deployer);
+        address keeper = _resolveKeeper(deployer, true);
         address dispatcher = _optionalDispatcher(yaho);
 
         _startDeployerBroadcast();
