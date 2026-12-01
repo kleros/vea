@@ -716,7 +716,9 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// @dev Expects `err`, then checks that nothing was stored anywhere and the nonce is still unused.
+    /// @dev Expects exactly `err`, then reads that nothing is stored and the nonce is unused. These reads follow a
+    /// revert, which rolls everything back, so they are a baseline and cannot fail: RA11 is shown by each test's
+    /// positive control, which delivers the same nonce afterwards.
     function _refuse(Delivery memory d, bytes memory err) internal {
         _send(d, err);
         uint256[10] memory domains = [
@@ -732,9 +734,9 @@ contract VACCTPAdapterTest is VeashiTestBase {
             STORY_CCTP_DOMAIN
         ];
         for (uint256 i = 0; i < domains.length; i++) {
-            assertEq(adapter.getHash(domains[i], ID), bytes32(0), "stored by a refused message");
+            assertEq(adapter.getHash(domains[i], ID), bytes32(0), "baseline: stored before the refusal");
         }
-        assertEq(storyTransmitter.usedNonces(d.nonce), 0, "nonce used by a refused message");
+        assertEq(storyTransmitter.usedNonces(d.nonce), 0, "baseline: the revert rolls the nonce back");
         if (!_isDirect(d.route)) assertEq(MockMessageTransmitterV2(d.via).usedNonces(d.nonce), 0);
     }
 

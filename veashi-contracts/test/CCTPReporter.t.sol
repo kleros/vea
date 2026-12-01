@@ -69,14 +69,16 @@ contract VACCTPReporterTest is VeashiTestBase {
     }
 
     /// RA5/TA3: an unmapped chain, and a chain unset with `unsetDomainByChainId`, revert `ChainIdNotSupported` before
-    /// any call to the transmitter; the send count does not move. Positive control: the mapped chain sends.
+    /// any call to the transmitter. The state diff is the check: it records a call even inside the reverted dispatch,
+    /// while the send count TA3 asks for is rolled back by any revert. Positive control: the mapped chain sends.
     function test_UnmappedOrUnsetChainRevertsBeforeAnyCall() public {
         (IHashiReporter[] memory r, IHashiAdapter[] memory a) = _one(5);
         vm.startStateDiffRecording();
         vm.expectRevert(abi.encodeWithSelector(CCTPReporter.ChainIdNotSupported.selector, OPTIMISM));
         gateway.dispatch(OPTIMISM, 1, receiver, "m", r, a);
+        // The check: no call to the transmitter, not even one the revert rolled back.
         _assertNoCallTo(vm.stopAndReturnStateDiff(), address(cctpTransmitter));
-        assertEq(cctpTransmitter.sends(), 0);
+        assertEq(cctpTransmitter.sends(), 0, "baseline: a revert rolls the count back");
 
         // Positive control: mapped, the same dispatch sends.
         vm.prank(governor);
@@ -95,8 +97,9 @@ contract VACCTPReporterTest is VeashiTestBase {
         vm.startStateDiffRecording();
         vm.expectRevert(abi.encodeWithSelector(CCTPReporter.ChainIdNotSupported.selector, OPTIMISM));
         gateway.dispatch(OPTIMISM, 1, receiver, "m2", r, a);
+        // The check, as above.
         _assertNoCallTo(vm.stopAndReturnStateDiff(), address(cctpTransmitter));
-        assertEq(cctpTransmitter.sends(), 1);
+        assertEq(cctpTransmitter.sends(), 1, "baseline: the control's send only");
     }
 
     /// RA12: `_dispatch` makes exactly one external call, `sendMessage`, and writes no storage. The only other call
@@ -354,7 +357,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         transmitter.arm(ReentrantMessageTransmitter.Mode.ReenterGateway, address(gateway), address(0));
         vm.expectRevert(VouchedDispatcher.NestedDispatch.selector);
         gateway.dispatch(STORY, 1, receiver, "m", r, a);
-        assertEq(transmitter.sends(), 1, "only the positive control sent");
+        assertEq(transmitter.sends(), 1, "baseline: the control's send; a revert rolls any other back");
     }
 
     /// TA8: calling the reporter's `dispatchMessages` from inside `sendMessage` reverts `NotYaho`.
@@ -363,7 +366,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         transmitter.arm(ReentrantMessageTransmitter.Mode.CallReporter, address(r[0]), address(0));
         vm.expectRevert(abi.encodeWithSelector(IReporter.NotYaho.selector, address(transmitter), address(yaho)));
         gateway.dispatch(STORY, 1, receiver, "m", r, a);
-        assertEq(transmitter.sends(), 1, "only the positive control sent");
+        assertEq(transmitter.sends(), 1, "baseline: the control's send; a revert rolls any other back");
     }
 
     /// TA8 (DispatchAccess.t.sol:339-361): the transmitter, as the governor, replaces the dispatcher during
@@ -375,8 +378,8 @@ contract VACCTPReporterTest is VeashiTestBase {
         transmitter.arm(ReentrantMessageTransmitter.Mode.ReplaceDispatcher, address(reporter), next);
         vm.expectRevert(abi.encodeWithSelector(IReporter.DispatcherReplaced.selector, address(gateway), next));
         gateway.dispatch(STORY, 1, receiver, "m", r, a);
-        assertEq(reporter.dispatcher(), address(gateway), "replacement not rolled back");
-        assertEq(transmitter.sends(), 1, "only the positive control sent");
+        assertEq(reporter.dispatcher(), address(gateway), "baseline: a revert rolls the replacement back");
+        assertEq(transmitter.sends(), 1, "baseline: the control's send; a revert rolls any other back");
     }
 
     /// @dev A reporter over a reentrant transmitter that is also its governor, plus its positive control: unarmed,
