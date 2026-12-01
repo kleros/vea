@@ -248,6 +248,42 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
+    /// TA2 (e), T1: two sources registered at once and left fixed, X (domain 3, Arbitrum, cctpReporter) and Y (domain
+    /// 2, Optimism, opReporter), Y registered last. On each route X's reporter is refused from Y and Y's reporter from
+    /// X; then, with no setter call in between, X from X and Y from Y are each stored under their own chain id only.
+    /// Each control reuses the refused delivery's nonce with only the domain corrected.
+    function test_TwoFixedSourcesEachAcceptOnlyTheirOwnReporter() public {
+        bytes32 yHash = keccak256("y hash");
+        for (uint8 i = 0; i < 4; i++) {
+            uint256 snapshot = vm.snapshotState();
+            Delivery memory x = _prepare(Route(i));
+            _setSource(OPTIMISM, OPTIMISM_CCTP_DOMAIN, opReporter, _threshold(x.route));
+            Delivery memory y = _default(Route(i));
+            y.sender = _pad(opReporter);
+            y.nonce = keccak256("y nonce");
+            y.body = _body(ID + 1, yHash);
+
+            // X's reporter from Y, then Y's reporter from X.
+            x.domain = OPTIMISM_CCTP_DOMAIN;
+            _refuse(x, _unauthorized(x));
+            y.domain = ARBITRUM_CCTP_DOMAIN;
+            _refuse(y, _unauthorized(y));
+
+            // Each from its own domain, same nonce.
+            x.domain = ARBITRUM_CCTP_DOMAIN;
+            _accept(x, ARBITRUM);
+            assertEq(adapter.getHash(OPTIMISM, ID), bytes32(0), "X stored under Y's chain id");
+            y.domain = OPTIMISM_CCTP_DOMAIN;
+            _send(y, "");
+            assertEq(adapter.getHash(OPTIMISM, ID + 1), yHash, "Y not stored under its chain id");
+            assertEq(adapter.getHash(ARBITRUM, ID + 1), bytes32(0), "Y stored under X's chain id");
+            assertEq(adapter.getHash(OPTIMISM_CCTP_DOMAIN, ID + 1), bytes32(0), "Y stored under its domain");
+            _assertSource(ARBITRUM_CCTP_DOMAIN, ARBITRUM, address(cctpReporter), _threshold(x.route));
+            _assertSource(OPTIMISM_CCTP_DOMAIN, OPTIMISM, opReporter, _threshold(x.route));
+            vm.revertToState(snapshot);
+        }
+    }
+
     /// TA2 (f), RA10.3, RA11: finality 1000 (or 1999) into a 2000 source reverts `FinalityTooLow`, by either handler
     /// and through the transmitter; the same nonce is then accepted at 2000 with the policy unchanged, and a replay of
     /// it fails. Separately, the same message at 1000 is accepted once the source is set to 1000.
