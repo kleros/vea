@@ -794,7 +794,9 @@ _restore_route_file() {
 }
 
 _step_failed() {
-  local side="$1" target="$2" total=0 sent=0 mined=0 created=0 evidence="" still=false key mined_create
+  local side="$1" target="$2" total=0 sent=0 mined=0 created=0 evidence="" still=false key mined_create written="" form
+  # A step that created the route file loses it to the restore: what it wrote is kept for the adoption text below.
+  if ! $STEP_HAD_FILE; then written="$(jq -c . "$ROUTE_FILE" 2>/dev/null)" || written=""; fi
   _restore_route_file
   if $INTERRUPTED; then
     echo "❌ interrupted during $target on the $side chain (forge exited with an error)"
@@ -858,7 +860,17 @@ _step_failed() {
       # A second CREATE would leave this one configured but unrecorded: adopt it instead.
       echo "   The $key CREATE was mined: $mined_create, not in $ROUTE_FILE. Adopt it instead of deploying a second one:"
       echo "     1. check it has code: cast code $mined_create --rpc-url <the $side chain RPC>"
-      echo "     2. record it: jq '.$key = \"$mined_create\"' $ROUTE_FILE > $ROUTE_FILE.new && mv $ROUTE_FILE.new $ROUTE_FILE"
+      if $STEP_HAD_FILE; then
+        echo "     2. record it: jq '.$key = \"$mined_create\"' $ROUTE_FILE > $ROUTE_FILE.new && mv $ROUTE_FILE.new $ROUTE_FILE"
+      else
+        # The file as the step wrote it, with the mined address; a placeholder for the Yaho if it cannot be read.
+        form="$(jq -c --arg k "$key" --arg a "$mined_create" '.[$k] = $a' <<<"$written" 2>/dev/null)" || form=""
+        if [[ -z "$form" || "$form" == *"'"* ]]; then
+          form="{\"stateVersion\":\"2\",\"yaho\":\"<the route's Yaho>\",\"$key\":\"$mined_create\"}"
+        fi
+        echo "     2. record it: this step created $ROUTE_FILE and the restore removed it, so create it again:"
+        echo "        jq -n '$form' > $ROUTE_FILE"
+      fi
       echo "     3. once the pending transactions above are settled (mined or dropped), send as the deployer only the calls"
       echo "        of this step that were not mined (signer flags as in README, Signing; never this step's forge command):"
       jq -r '[.receipts[]? | select(.status == "0x1" or .status == 1) | .transactionHash] as $m | .transactions[]
