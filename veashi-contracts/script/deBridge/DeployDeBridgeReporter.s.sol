@@ -10,8 +10,7 @@ import {DeBridgeInputs} from "./DeBridgeInputs.sol";
 
 contract DeployDeBridgeReporter is DeBridgeInputs, DispatcherCheck {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireReporterChain();
         _requireNotDeployed("deBridgeReporter");
 
@@ -20,7 +19,7 @@ contract DeployDeBridgeReporter is DeBridgeInputs, DispatcherCheck {
         address keeper = _resolveKeeper(deployer);
         address dispatcher = _optionalDispatcher(yaho);
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         DeBridgeReporter reporter = new DeBridgeReporter(yaho, inputs.gate, deployer, keeper);
         // The reporter is keyed by EVM chain id; the gate needs deBridge's id for the target.
         reporter.setDeBridgeChainIdByChainId(ADAPTER_CHAIN_ID, inputs.adapterDeBridgeChainId);
@@ -51,7 +50,7 @@ contract DeployDeBridgeReporter is DeBridgeInputs, DispatcherCheck {
             token == address(0) && quote == inputs.fee + IDeBridgeGateViews(inputs.gate).globalFixedNativeFee(),
             "DeBridgeReporter quote is not fee + globalFixedNativeFee in native"
         );
-        _fund(pk, reporter, token, quote, inputs.funding, "DEBRIDGE_REPORTER_FUNDING");
+        _fund(reporter, token, quote, inputs.funding, "DEBRIDGE_REPORTER_FUNDING");
 
         _updateLocal("deBridgeReporter", address(reporter));
     }

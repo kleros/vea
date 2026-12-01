@@ -1,0 +1,114 @@
+// SPDX-License-Identifier: MIT
+pragma solidity ^0.8.24;
+
+import {Test} from "forge-std/Test.sol";
+import {DeploymentState} from "../script/helpers/DeploymentState.sol";
+
+/// @dev Records who called it.
+contract SenderProbe {
+    address public last;
+
+    function record() external returns (address) {
+        last = msg.sender;
+        return msg.sender;
+    }
+}
+
+/// @dev Exposes the deployer helpers every deploy script uses.
+contract DeployerSignerHarness is DeploymentState {
+    function deployer() external view returns (address) {
+        return _deployer();
+    }
+
+    /// @dev Starts the deployer's broadcast, makes one call and stops: returns the deployer and the call's sender.
+    function broadcastSender(SenderProbe probe) external returns (address deployer_, address sender) {
+        deployer_ = _startDeployerBroadcast();
+        sender = probe.record();
+        vm.stopBroadcast();
+    }
+}
+
+contract DeployerSignerTest is Test {
+    string internal constant NO_DEPLOYER =
+        "no deployer: set DEPLOYER_KEY (raw key), or set DEPLOYER_ADDRESS and sign with forge --account, --keystore or --unlocked (README, Signing)";
+    string internal constant MISMATCH = "DEPLOYER_ADDRESS is not the address of DEPLOYER_KEY";
+    string internal constant ZERO = "DEPLOYER_ADDRESS is zero";
+
+    DeployerSignerHarness internal helper;
+    SenderProbe internal probe;
+
+    function setUp() public {
+        // DeploymentState reads the route's chain ids when it is constructed. vm.setEnv is process-wide, so these are
+        // the values LayerZeroConfig.t.sol sets too.
+        vm.setEnv("REPORTER_CHAIN_ID", "1");
+        vm.setEnv("ADAPTER_CHAIN_ID", "2");
+        helper = new DeployerSignerHarness();
+        probe = new SenderProbe();
+    }
+
+    /// @dev One test function: vm.setEnv is process-wide, so the cases run in order here and no other test reads
+    /// DEPLOYER_KEY or DEPLOYER_ADDRESS. A blank value counts as unset, so the test starts and ends with both blank.
+    function test_Deployer() public {
+        (address keyAddress, uint256 key) = makeAddrAndKey("deployer");
+        string memory keyHex = vm.toString(bytes32(key));
+        address other = makeAddr("other");
+        address deployer;
+        address sender;
+
+        // Neither set: refused, naming both ways.
+        _signer("", "");
+        vm.expectRevert(bytes(NO_DEPLOYER));
+        helper.deployer();
+        vm.expectRevert(bytes(NO_DEPLOYER));
+        helper.broadcastSender(probe);
+
+        // DEPLOYER_ADDRESS only (keystore, --unlocked, a governor's check()): that address, and the broadcast sends as
+        // it. Positive control for the refusals below.
+        _signer("", vm.toString(other));
+        assertEq(helper.deployer(), other, "address only");
+        (deployer, sender) = helper.broadcastSender(probe);
+        assertEq(deployer, other, "address only: deployer");
+        assertEq(sender, other, "address only: broadcast sender");
+
+        // DEPLOYER_KEY only (the raw path, unchanged): the key's address, and the broadcast signs with the key.
+        _signer(keyHex, "");
+        assertEq(helper.deployer(), keyAddress, "key only");
+        (deployer, sender) = helper.broadcastSender(probe);
+        assertEq(deployer, keyAddress, "key only: deployer");
+        assertEq(sender, keyAddress, "key only: broadcast sender");
+
+        // Both set and equal: accepted, the key signs.
+        _signer(keyHex, vm.toString(keyAddress));
+        assertEq(helper.deployer(), keyAddress, "both equal");
+        (deployer, sender) = helper.broadcastSender(probe);
+        assertEq(sender, keyAddress, "both equal: broadcast sender");
+
+        // Both set and different: refused before any broadcast starts.
+        _signer(keyHex, vm.toString(other));
+        vm.expectRevert(bytes(MISMATCH));
+        helper.deployer();
+        vm.expectRevert(bytes(MISMATCH));
+        helper.broadcastSender(probe);
+
+        // A blank DEPLOYER_KEY counts as unset (deploy-route.sh exports it blank in the keystore and unlocked modes).
+        _signer("", vm.toString(other));
+        assertEq(helper.deployer(), other, "blank key");
+
+        // A zero DEPLOYER_ADDRESS is refused, with or without a key.
+        _signer("", vm.toString(address(0)));
+        vm.expectRevert(bytes(ZERO));
+        helper.deployer();
+        _signer(keyHex, vm.toString(address(0)));
+        vm.expectRevert(bytes(ZERO));
+        helper.deployer();
+
+        _signer("", "");
+        vm.expectRevert(bytes(NO_DEPLOYER));
+        helper.deployer();
+    }
+
+    function _signer(string memory key, string memory deployerAddress) private {
+        vm.setEnv("DEPLOYER_KEY", key);
+        vm.setEnv("DEPLOYER_ADDRESS", deployerAddress);
+    }
+}

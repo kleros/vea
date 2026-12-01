@@ -7,8 +7,7 @@ import {CCIPInputs, CCIPAdapterInputs} from "./CCIPInputs.sol";
 
 contract DeployCCIPAdapter is CCIPInputs {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireAdapterChain();
         _requireNotDeployed("ccipAdapter");
 
@@ -16,7 +15,7 @@ contract DeployCCIPAdapter is CCIPInputs {
         address reporter = _loadAddress(".ccipReporter");
         require(reporter != address(0), "ccipReporter is zero in deployment state");
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         CCIPAdapter adapter = new CCIPAdapter(inputs.router, deployer);
         adapter.setReporterByChain(REPORTER_CHAIN_ID, inputs.reporterChainSelector, reporter);
         vm.stopBroadcast();

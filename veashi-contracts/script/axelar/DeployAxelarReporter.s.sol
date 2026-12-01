@@ -8,8 +8,7 @@ import {AxelarInputs} from "./AxelarInputs.sol";
 
 contract DeployAxelarReporter is AxelarInputs, DispatcherCheck {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireReporterChain();
         _requireNotDeployed("axelarReporter");
 
@@ -18,7 +17,7 @@ contract DeployAxelarReporter is AxelarInputs, DispatcherCheck {
         address keeper = _resolveKeeper(deployer);
         address dispatcher = _optionalDispatcher(yaho);
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         AxelarReporter reporter = new AxelarReporter(yaho, inputs.gateway, inputs.gasService, deployer, keeper);
         reporter.setChainNameByChainId(ADAPTER_CHAIN_ID, inputs.adapterChainName);
         reporter.setFee(inputs.fee);
@@ -43,7 +42,7 @@ contract DeployAxelarReporter is AxelarInputs, DispatcherCheck {
 
         // The adapter is deployed after the reporter; Axelar's quote is the flat fee and ignores it.
         (address token, uint256 quote) = _quote(reporter, ADAPTER_CHAIN_ID, address(0), "axelar");
-        _fund(pk, reporter, token, quote, inputs.funding, "AXELAR_REPORTER_FUNDING");
+        _fund(reporter, token, quote, inputs.funding, "AXELAR_REPORTER_FUNDING");
 
         _updateLocal("axelarReporter", address(reporter));
     }

@@ -11,7 +11,6 @@ contract DeployYaru is HashiInputs {
     /// @dev Reuses the route's Yaru (YARU_ADDRESS or state `.yaru`) without a transaction once it checks out against
     /// the route's Yaho; otherwise deploys Hashi and a Yaru for messages from REPORTER_CHAIN_ID.
     function run() external returns (address) {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
         _requireAdapterChain();
         bool force = _hashiForceNew();
         // Yaho lives on the reporter chain, so its code cannot be checked here.
@@ -26,7 +25,7 @@ contract DeployYaru is HashiInputs {
         }
         address existing = _tryResolveYaru();
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         Hashi hashiDeployed = new Hashi();
         Yaru yaru = new Yaru(address(hashiDeployed), yaho, REPORTER_CHAIN_ID);
         vm.stopBroadcast();

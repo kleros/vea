@@ -26,7 +26,8 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
     }
 
     function reporter() external view {
-        address deployer = vm.addr(vm.envUint("DEPLOYER_KEY"));
+        address deployer = _deployer();
+        console.log("deployer (every step signs as it):", deployer);
         _requireReporterChain();
         PreflightBridges memory bridges = _preflightBridges();
         _preflightRouteFile();

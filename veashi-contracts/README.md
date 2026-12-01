@@ -39,7 +39,7 @@ Every route must keep one invariant: the gateway's Yaho, every reporter's `YAHO(
 
 ### Runbook
 
-1. Copy `.env.example` to `.env` and fill one route. The example is Arbitrum One (42161) -> Story (1514): only the values verified for it are filled, every other key is blank. A blank key counts as unset, and a script that needs it fails and names it. Set each key once: forge keeps the first line of a key set twice, and deploy-route.sh refuses a `.env` that sets a key it reads itself (`REPORTER_CHAIN_ID`, `ADAPTER_CHAIN_ID`, and `VEA_INBOX` / `VEA_OUTBOX` with `--vea`) more than once. A value exported in the shell wins over `.env`. If `broadcast/<REPORTER_CHAIN_ID>-<ADAPTER_CHAIN_ID>.json` exists without `stateVersion` (the example pair 42161-1514 has one), every script refuses the pair: archive that file first, as [Route state](#route-state) describes.
+1. Copy `.env.example` to `.env` and fill one route. The example is Arbitrum One (42161) -> Story (1514): only the values verified for it are filled, every other key is blank. A blank key counts as unset, and a script that needs it fails and names it. For the deployer, set `DEPLOYER_KEY` (a raw key), or `DEPLOYER_ADDRESS` with an empty `DEPLOYER_KEY` to sign with a keystore ([Signing](#signing)). Set each key once: forge keeps the first line of a key set twice, and deploy-route.sh refuses a `.env` that sets a key it reads itself (`REPORTER_CHAIN_ID`, `ADAPTER_CHAIN_ID`, and `VEA_INBOX` / `VEA_OUTBOX` with `--vea`) more than once. A value exported in the shell wins over `.env`. If `broadcast/<REPORTER_CHAIN_ID>-<ADAPTER_CHAIN_ID>.json` exists without `stateVersion` (the example pair 42161-1514 has one), every script refuses the pair: archive that file first, as [Route state](#route-state) describes.
 
 2. Deploy Hashi and the bridges. Pass `--hashi` plus one flag per bridge (`--lz`, `--vea`, `--ccip`, `--debridge`, `--axelar`):
 
@@ -56,7 +56,8 @@ Every route must keep one invariant: the gateway's Yaho, every reporter's `YAHO(
    Options:
 
    - `--reporter-gas-multiplier <percent>` / `--adapter-gas-multiplier <percent>`: forge's gas estimate multiplier per side. Default 130 (forge's), and 1200 on chains that reprice execution (Tempo, 4217), where forge's local estimate is far too low. On Tempo the deployer pays gas in a TIP-20 fee token, not in the native balance, and must hold enough of it for each step's full gas limit (forge prints the estimated amount); without it every step fails with `Insufficient funds for gas * price + value`.
-   - `--no-verify`: skip verification. It is always off on local chains (31337, 1337).
+   - `--no-verify`: skip verification. It is always off on local chains (31337, 1337) and with `--unlocked`.
+   - `--account <name>`, `--keystore <file>`, `--password-file <file>`, `--unlocked`: how the broadcasting steps sign, see [Signing](#signing). Without them, `DEPLOYER_KEY` signs.
 
 3. Deploy the gateway on the reporter chain, outside this repo (for Kleros, the kleros-v2 gateway), with the route's Yaho (`.yaho` in the route file) and the reporter and adapter addresses from the route file.
 
@@ -80,6 +81,32 @@ Every route must keep one invariant: the gateway's Yaho, every reporter's `YAHO(
 
    The governor must be a contract on each chain: not the deployer, not an EOA with an EIP-7702 delegation (its 23-byte `0xef0100` code is refused), and not the gateway (`DISPATCHER_ADDRESS`), the route's Yaho or any address in the route file. HandOver checks every contract's configuration first and refuses (naming the field) before it sends anything. Then, for each contract the deployer still governs, it sets the dispatcher if `DISPATCHER_ADDRESS` is set and the reporter has none, sets the keeper (see [Keeper](#keeper)), points the LayerZero reporter's refund address at the keeper, makes the governor the endpoint delegate of each LayerZero contract, and calls `changeGovernor` last. A reporter with no dispatcher while `DISPATCHER_ADDRESS` is unset is refused unless `ALLOW_UNSET_DISPATCHER=true`, which hands it over anyway and prints, for each such reporter, the `setDispatcher` transaction the governor has to send; a reporter whose dispatcher is not `DISPATCHER_ADDRESS` is refused (run `--set-dispatcher` with `REPLACE_DISPATCHER=true` first). A bridge recorded on one side only (a reporter without its adapter, or the reverse) is refused: deploy the missing contract first ([Recovery](#recovery)). A contract the governor already governs is only checked, and each value it lacks is printed as a governor action with its calldata, except a dispatcher HandOver cannot prove (no `yaho()` getter and not `DISPATCHER_ADDRESS`): the summary marks that reporter `UNPROVEN`, and the run and `check()` fail until `DISPATCHER_ADDRESS` and `DISPATCHER_YAHO` name it. A contract governed by any other account (neither the deployer nor the target) stops the run before any transaction on either chain, and `check()` refuses it too. This usually means a wrong `GOVERNOR_ADDRESS` (or `REPORTER_GOVERNOR_ADDRESS` / `ADAPTER_GOVERNOR_ADDRESS`): check the target, or have that account hand the contract to the target first. The summary lists, for each contract, the governor, endpoint delegate (LayerZero), keeper, refund address (LayerZero reporter) and dispatcher read back from the chain. Yaho, Yaru and Hashi have no governor and are not touched.
 
+### Signing
+
+Every script deploys, governs and signs as one deployer, `_deployer()` in `script/helpers/DeploymentState.sol`: `DEPLOYER_ADDRESS` when set, else the address of `DEPLOYER_KEY`. When both are set they must agree, and a zero `DEPLOYER_ADDRESS` is refused, before any transaction. Each broadcast starts with `_startDeployerBroadcast()`: with `DEPLOYER_KEY` set, forge signs with that raw key; without it, the transactions come from `DEPLOYER_ADDRESS` and the forge wallet option of the broadcasting call signs them.
+
+deploy-route.sh has four signing modes. Pass at most one signer flag:
+
+| Mode                  | Flags                                                    | Deployer env                                                                                                                                 |
+| --------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| Raw key               | none                                                     | `DEPLOYER_KEY` in `.env` or the shell; `DEPLOYER_ADDRESS` optional, and it must match the key                                                |
+| Keystore account      | `--account <name>`, optionally `--password-file <file>`  | `DEPLOYER_ADDRESS`; `DEPLOYER_KEY` empty in the shell and `.env`                                                                             |
+| Keystore file         | `--keystore <file>`, optionally `--password-file <file>` | `DEPLOYER_ADDRESS`; `DEPLOYER_KEY` empty in the shell and `.env`                                                                             |
+| Unlocked (anvil only) | `--unlocked`                                             | `DEPLOYER_ADDRESS`, a dev account of both nodes or one impersonated with `cast rpc anvil_impersonateAccount <address>`; `DEPLOYER_KEY` empty |
+
+- Only the broadcasting forge call of each step gets the signer flags. The preflight, the HandOver simulation, every `check()` and verification need no signer: they run with `DEPLOYER_ADDRESS` alone.
+- Before any forge call, in every mode (also `--set-dispatcher` and `--handover`), the script checks the signer. With `--account` or `--keystore`, `cast wallet address` must equal `DEPLOYER_ADDRESS`. With `--unlocked`, both RPCs must answer `anvil_nodeInfo`. With no flag, `DEPLOYER_KEY` must be set and not blank, and is never read by the script itself. This check matters: forge refuses a wallet that does not hold `DEPLOYER_ADDRESS` (`No associated wallet`) only after the step's script body has written the route file.
+- In the keystore and unlocked modes the script exports `DEPLOYER_ADDRESS` and a blank `DEPLOYER_KEY` for forge (a blank shell value hides a key in `.env`), and refuses a non-empty `DEPLOYER_KEY` in the shell or `.env`.
+- `--password-file` makes a run unattended. Without it, `cast wallet address` and then every broadcasting step prompt for the password, which needs a terminal. The keystore and the password file are passed as paths, and a relative path is taken from the directory you run the script from. `--keystore` takes the keystore file, not its folder.
+- `--unlocked` is for rehearsals on local anvil forks. It adds `--no-storage-caching` to every forge script call (a fork keeps the real chain id, and forge would otherwise read cached state, for example a balance from before `anvil_setBalance`), and turns verification off.
+- Refused, naming the flag or variable and never its value: `--private-key`, `--password` (use `--password-file`), `--mnemonic`, `-i` / `--interactive`; shell tracing (`bash -x`); in the shell or `.env`, any `ETH_*`, `FOUNDRY_*` (except `FOUNDRY_PROFILE`), `DAPP_*` or `TEMPO_*` variable, and `CHAIN`, `VERIFIER_URL`, `VERIFIER_API_KEY`, `RUST_LOG`. forge and cast read those as wallet, sender, chain, verifier, config or log settings, so the account checked here and the signer could differ.
+- The banner names the signing mode and the deployer address (paths only, never a password). In raw-key mode without `DEPLOYER_ADDRESS` the script cannot show the address without reading the key: the preflight logs it (`deployer (every step signs as it)`).
+
+```shell
+$ ./script/deploy-route.sh --reporter-chain "$REPORTER_RPC" --adapter-chain "$ADAPTER_RPC" \
+    --keystore "$HOME/keys/deployer" --password-file "$HOME/keys/deployer.pass" --hashi --axelar
+```
+
 ### Preflight
 
 Before the first transaction, deploy-route.sh simulates `script/route/Preflight.s.sol` on both chains for the selected bridges (it passes them in `ROUTE_BRIDGES`). Both chains always run, and a missing or wrong value on either stops the run before anything is sent. The preflight:
@@ -90,6 +117,7 @@ Before the first transaction, deploy-route.sh simulates `script/route/Preflight.
 - has `LZ_EXECUTOR` quote `lzReceive` gas to `LZ_ADAPTER_EID`, so a DVN or any other contract that is not an executor for that pathway fails, with the send library's default executor named;
 - checks each Axelar chain name against `chainName()` of Axelar's InterchainTokenService on its own chain, case included, and only warns (the name goes unchecked) where that contract has no code or its `chainName()` call fails or returns no readable string;
 - refuses a Vea ArbToEth inbox whose `veaOutboxArbToEth()` is not `VEA_OUTBOX`;
+- logs the deployer (`DEPLOYER_ADDRESS`, else the `DEPLOYER_KEY` address) and refuses a `DEPLOYER_ADDRESS` that is zero or not the address of a set `DEPLOYER_KEY`;
 - checks that `KEEPER_ADDRESS` is not zero (and logs when the keeper is the deployer);
 - checks that a set `DISPATCHER_ADDRESS` is a `VouchedDispatcher` on the route's Yaho, and refuses a set `DISPATCHER_ADDRESS` when `--hashi` deploys a new Yaho (no Yaho yet, or `FORCE_NEW_HASHI`; the gateway cannot exist yet);
 - when `--hashi` is not passed, requires the route's Yaho (route file or `YAHO_ADDRESS`) and the route's Yaru (route file or `YARU_ADDRESS`), with Yaru's `YAHO()` equal to that Yaho and `SOURCE_CHAIN_ID()` equal to `REPORTER_CHAIN_ID`;
@@ -97,7 +125,7 @@ Before the first transaction, deploy-route.sh simulates `script/route/Preflight.
 
 With `--vea`, deploy-route.sh first checks that `VEA_INBOX` and `VEA_OUTBOX` are one Vea route, which neither chain can tell on its own: the same `epochPeriod()` on both, an ArbToEth inbox naming `VEA_OUTBOX`, and on Gnosis routes the same `routerArbToGnosis()` / `routerGnosisToArb()` on both sides (or an inbox router equal to the outbox, as on Vea's devnet pair).
 
-To run the preflight by hand (this skips the Vea pair check):
+To run the preflight by hand (this skips the Vea pair check; it needs no signer, `DEPLOYER_ADDRESS` alone is enough):
 
 ```shell
 $ ROUTE_BRIDGES=hashi,lz,debridge forge script script/route/Preflight.s.sol:Preflight --via-ir --rpc-url "$REPORTER_RPC" --sig "reporter()"
@@ -127,10 +155,18 @@ deploy-route.sh broadcasts one step at a time (one `forge script ... --broadcast
 
 The per-step commands are the ones deploy-route.sh runs. They read the same `.env`. Run them in this order within a bridge. On a repriced chain (Tempo, 4217) add `--gas-estimate-multiplier 1200`. Drop `--broadcast` to simulate a step first.
 
-A step run by hand has no backup and restore: the script writes the route file before forge sends its transactions. Copy the route file before each step and put the copy back if forge fails (and never add `--resume`, see above).
+As written, each `--broadcast` line signs with `DEPLOYER_KEY`. To sign with a keystore ([Signing](#signing)), set `DEPLOYER_ADDRESS`, keep `DEPLOYER_KEY` empty in the shell and `.env`, check that `cast wallet address --keystore <file> --password-file <file>` prints `DEPLOYER_ADDRESS`, and add the same `--keystore <file> --password-file <file>` (or `--account <name> --password-file <file>`) to each `--broadcast` line, and only to those: simulations and `check()` need no signer. On an anvil fork with the deployer impersonated, add `--unlocked --no-storage-caching` instead, and `--no-storage-caching` to the simulations too.
+
+A step run by hand has no backup and restore: the script writes the route file before forge sends its transactions. Copy the route file before each step and put the copy back if forge fails (and never add `--resume`, see above). That includes forge's `No associated wallet` refusal, when the wallet passed does not hold `DEPLOYER_ADDRESS`: forge refuses only after the script body ran.
 
 ```shell
 $ cp broadcast/42161-1514.json /tmp/42161-1514.json.bak
+```
+
+For example, the Axelar reporter step with a keystore:
+
+```shell
+$ forge script script/axelar/DeployAxelarReporter.s.sol:DeployAxelarReporter --via-ir --rpc-url "$REPORTER_RPC" --keystore "$HOME/keys/deployer" --password-file "$HOME/keys/deployer.pass" --broadcast --slow
 ```
 
 Hashi:
@@ -177,7 +213,7 @@ $ forge script script/axelar/DeployAxelarReporter.s.sol:DeployAxelarReporter --v
 $ forge script script/axelar/DeployAxelarAdapter.s.sol:DeployAxelarAdapter --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
 ```
 
-Dispatcher and handover, with the env of steps 4 and 6. Simulate HandOver on both chains before either broadcast, as deploy-route.sh does, and stop if either fails: the reporter-side run cannot see a refusal on the adapter side. Each `check()` is read-only: a governor signer can run it with `DEPLOYER_ADDRESS` set in place of `DEPLOYER_KEY`. With both set, HandOver and SetDispatcher refuse, before any transaction, a `DEPLOYER_ADDRESS` that is not the address of `DEPLOYER_KEY`. HandOver's `check()` needs the same `GOVERNOR_ADDRESS` / `REPORTER_GOVERNOR_ADDRESS` / `ADAPTER_GOVERNOR_ADDRESS` and `DISPATCHER_ADDRESS` / `DISPATCHER_YAHO` as the handover.
+Dispatcher and handover, with the env of steps 4 and 6. Simulate HandOver on both chains before either broadcast, as deploy-route.sh does, and stop if either fails: the reporter-side run cannot see a refusal on the adapter side. Each `check()` is read-only: a governor signer can run it with `DEPLOYER_ADDRESS` set in place of `DEPLOYER_KEY`. With both set, every script refuses, before any transaction, a `DEPLOYER_ADDRESS` that is not the address of `DEPLOYER_KEY`. With a keystore, add its flags to the `--broadcast` lines only, as above. HandOver's `check()` needs the same `GOVERNOR_ADDRESS` / `REPORTER_GOVERNOR_ADDRESS` / `ADAPTER_GOVERNOR_ADDRESS` and `DISPATCHER_ADDRESS` / `DISPATCHER_YAHO` as the handover.
 
 ```shell
 $ forge script script/route/SetDispatcher.s.sol:SetDispatcher --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow

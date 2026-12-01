@@ -216,9 +216,11 @@ abstract contract DeploymentState is Script {
                                 ROLES
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev The deployer a read-only check() classifies against: DEPLOYER_ADDRESS when set, so a governor signer needs
-    /// no key, else the DEPLOYER_KEY address. When both are set they must agree.
-    function _checkDeployer() internal view returns (address deployer) {
+    /// @dev The deployer every script deploys, governs and signs as: DEPLOYER_ADDRESS when set (a keystore, an
+    /// --unlocked anvil node, or a read-only check() by a governor signer), else the DEPLOYER_KEY address. When both
+    /// are set they must agree. A blank value counts as unset. With `_startDeployerBroadcast`, the only reader of
+    /// DEPLOYER_KEY in script/.
+    function _deployer() internal view returns (address deployer) {
         bool keySet = _envSet("DEPLOYER_KEY");
         if (_envSet("DEPLOYER_ADDRESS")) {
             deployer = vm.envAddress("DEPLOYER_ADDRESS");
@@ -230,9 +232,22 @@ abstract contract DeploymentState is Script {
                 );
             }
         } else {
-            require(keySet, "check() needs DEPLOYER_ADDRESS (or DEPLOYER_KEY)");
+            require(
+                keySet,
+                "no deployer: set DEPLOYER_KEY (raw key), or set DEPLOYER_ADDRESS and sign with forge --account, --keystore or --unlocked (README, Signing)"
+            );
             deployer = vm.addr(vm.envUint("DEPLOYER_KEY"));
         }
+    }
+
+    /// @dev Starts the deployer's broadcast. With DEPLOYER_KEY set, forge signs with that raw key, as before. Without
+    /// it, the transactions come from DEPLOYER_ADDRESS and the forge wallet option of the broadcasting call signs them
+    /// (--account or --keystore, which must hold that address, or --unlocked on an anvil node); forge refuses before
+    /// sending when no loaded wallet holds it. Every script broadcasts through this, never vm.startBroadcast(pk).
+    function _startDeployerBroadcast() internal returns (address deployer) {
+        deployer = _deployer();
+        if (_envSet("DEPLOYER_KEY")) vm.startBroadcast(vm.envUint("DEPLOYER_KEY"));
+        else vm.startBroadcast(deployer);
     }
 
     /// @dev KEEPER_ADDRESS, or the deployer when unset. The keeper receives every withdrawal of a paid reporter.
