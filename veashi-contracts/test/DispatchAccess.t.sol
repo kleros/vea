@@ -298,16 +298,21 @@ contract DispatchAccessTest is VeashiTestBase {
         }
     }
 
-    /// The guard is per message: one transaction can dispatch several messages through the same reporter.
+    /// The guard is per message: one transaction can dispatch several messages through the same reporter (CCIP, and
+    /// fee-free CCTP).
     function test_SeveralMessagesInOneTransactionEachPay() public {
-        (IHashiReporter[] memory r, IHashiAdapter[] memory a) = _one(0);
         bytes[] memory data = new bytes[](3);
         data[0] = data[2] = "same";
         data[1] = "other";
         uint256 balance = address(ccipReporter).balance;
-        gateway.dispatchEach(STORY, 1, receiver, data, r, a);
-        assertEq(ccipRouter.sends(), 3);
+        uint256[2] memory indexes = [uint256(0), 5];
+        for (uint256 k = 0; k < indexes.length; k++) {
+            (IHashiReporter[] memory r, IHashiAdapter[] memory a) = _one(indexes[k]);
+            gateway.dispatchEach(STORY, 1, receiver, data, r, a);
+        }
+        assertEq(ccipRouter.sends(), 3, "CCIP sends");
         assertEq(address(ccipReporter).balance, balance - 3 * ccipRouter.fee());
+        assertEq(cctpTransmitter.sends(), 3, "CCTP sends");
     }
 
     /// A batch that repeats a vouched hash pays once.
@@ -329,19 +334,23 @@ contract DispatchAccessTest is VeashiTestBase {
         }
     }
 
-    /// [O4]: a gateway switch replaces the dispatcher at once; the old gateway's dispatch reverts.
+    /// [O4]: a gateway switch replaces the dispatcher at once; the old gateway's dispatch reverts (CCIP, and CCTP).
     function test_OldGatewayRevertsAfterSwitch() public {
         GatewayHarness newGateway = new GatewayHarness(address(yaho));
-        (IHashiReporter[] memory r, IHashiAdapter[] memory a) = _one(0);
-        vm.prank(governor);
-        ccipReporter.setDispatcher(address(newGateway));
+        uint256[2] memory indexes = [uint256(0), 5];
+        for (uint256 k = 0; k < indexes.length; k++) {
+            (IHashiReporter[] memory r, IHashiAdapter[] memory a) = _one(indexes[k]);
+            vm.prank(governor);
+            reporters[indexes[k]].setDispatcher(address(newGateway));
 
-        (, bytes32 oldHash, ) = _next(address(gateway), STORY, 1, receiver, "m", r, a);
-        vm.expectRevert(abi.encodeWithSelector(IReporter.MessageNotVouched.selector, address(newGateway), oldHash));
-        gateway.dispatch(STORY, 1, receiver, "m", r, a);
+            (, bytes32 oldHash, ) = _next(address(gateway), STORY, 1, receiver, "m", r, a);
+            vm.expectRevert(abi.encodeWithSelector(IReporter.MessageNotVouched.selector, address(newGateway), oldHash));
+            gateway.dispatch(STORY, 1, receiver, "m", r, a);
 
-        newGateway.dispatch(STORY, 1, receiver, "m", r, a);
-        assertEq(ccipRouter.sends(), 1);
+            newGateway.dispatch(STORY, 1, receiver, "m", r, a);
+        }
+        assertEq(ccipRouter.sends(), 1, "CCIP sends");
+        assertEq(cctpTransmitter.sends(), 1, "CCTP sends");
     }
 
     /// [O4]: a dispatcher replaced while the bridge is called (the bridge reaching the governor) voids that dispatch.
