@@ -745,7 +745,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         bytes32[] memory twoHashes = new bytes32[](2);
         bytes32[] memory threeHashes = new bytes32[](3);
         uint256[] memory two = new uint256[](2);
-        bodies = new bytes[](16);
+        bodies = new bytes[](18);
         bodies[0] = "";
         bodies[1] = hex"01";
         bodies[2] = _truncate(good, 191);
@@ -762,6 +762,9 @@ contract VACCTPAdapterTest is VeashiTestBase {
         bodies[13] = _withWord(good, 0x80, bytes32(uint256(2))); // hashes length
         bodies[14] = abi.encode(keccak256("a"), keccak256("b"), keccak256("c"), keccak256("d"), HASH, HASH);
         bodies[15] = abi.encode(ID, HASH); // no arrays
+        // A length word BELOW n, with the size and both offsets canonical for n = 2 (offsets 0x40 and 0xa0).
+        bodies[16] = _withWord(abi.encode(two, twoHashes), 0x40, bytes32(uint256(1))); // ids length 1
+        bodies[17] = _withWord(abi.encode(two, twoHashes), 0xa0, bytes32(uint256(1))); // hashes length 1
     }
 
     function _assertGovernorOnly(bytes memory callData) internal {
