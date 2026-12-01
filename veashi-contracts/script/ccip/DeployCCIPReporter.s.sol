@@ -11,8 +11,7 @@ contract DeployCCIPReporter is CCIPInputs, DispatcherCheck {
     address private constant PLACEHOLDER_ADAPTER = address(0xdead);
 
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireReporterChain();
         _requireNotDeployed("ccipReporter");
 
@@ -21,7 +20,7 @@ contract DeployCCIPReporter is CCIPInputs, DispatcherCheck {
         address keeper = _resolveKeeper(deployer);
         address dispatcher = _optionalDispatcher(yaho);
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         CCIPReporter reporter = new CCIPReporter(yaho, inputs.router, deployer, keeper);
         reporter.setChainSelectorByChainId(ADAPTER_CHAIN_ID, inputs.adapterChainSelector);
         if (inputs.feeToken != address(0)) reporter.setFeeToken(inputs.feeToken);
@@ -48,7 +47,7 @@ contract DeployCCIPReporter is CCIPInputs, DispatcherCheck {
         console.log("defaultGasLimit:", reporter.defaultGasLimit());
 
         (address token, uint256 quote) = _quote(reporter, ADAPTER_CHAIN_ID, PLACEHOLDER_ADAPTER, "ccip");
-        _fund(pk, reporter, token, quote, inputs.funding, "CCIP_REPORTER_FUNDING");
+        _fund(reporter, token, quote, inputs.funding, "CCIP_REPORTER_FUNDING");
 
         _updateLocal("ccipReporter", address(reporter));
     }

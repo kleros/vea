@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Shell tracing would print every command and expansion: refused before anything runs.
+[[ $- != *x* ]] || { echo "❌ shell tracing is on (bash -x, set -x or xtrace in SHELLOPTS): run without it" >&2; exit 1; }
 set -euo pipefail
 
 # Deploys, wires and hands over one Hashi route: reporters on the reporter chain, adapters on the adapter chain.
@@ -7,7 +9,12 @@ set -euo pipefail
 #   deploy:          --hashi --lz --vea --ccip --debridge --axelar (any of them)
 #   --set-dispatcher point every reporter of the route at DISPATCHER_ADDRESS
 #   --handover       move every governed contract of the route to GOVERNOR_ADDRESS
+#
+# Signing (README, Signing): DEPLOYER_KEY from the shell or .env (no signer flag), or DEPLOYER_ADDRESS with exactly
+# one of --account <name>, --keystore <file> (each with an optional --password-file <file>) or --unlocked (anvil).
 
+# Relative signer paths are taken from the caller's directory, not ROOT.
+CALLER_PWD="$PWD"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
@@ -24,6 +31,15 @@ USE_AXELAR=false
 MODE_SET_DISPATCHER=false
 MODE_HANDOVER=false
 NO_VERIFY=false
+
+# Signer: raw (DEPLOYER_KEY, no flag), account, keystore or unlocked. Each flag is counted so a repeat is refused.
+ACCOUNT_NAME=""
+KEYSTORE_PATH=""
+PASSWORD_FILE=""
+N_ACCOUNT=0
+N_KEYSTORE=0
+N_UNLOCKED=0
+N_PASSWORD_FILE=0
 
 REPORTER_CHAIN=""
 ADAPTER_CHAIN=""
@@ -55,23 +71,65 @@ AUTO_MULT_VALUE=1200
 
 usage() {
   cat <<'EOF'
-Usage: script/deploy-route.sh --reporter-chain <rpc> --adapter-chain <rpc> [options] <bridges | mode>
+Usage: script/deploy-route.sh --reporter-chain <rpc> --adapter-chain <rpc> [signer] [options] <bridges | mode>
 
 Bridges (deploy, any of): --hashi --lz --vea --ccip --debridge --axelar
 Modes (exactly one, no bridge flags): --set-dispatcher | --handover
+Signer (at most one; README, Signing):
+  (none)                                DEPLOYER_KEY, a raw key in the shell or .env
+  --account <name>                      keystore ~/.foundry/keystores/<name>; signs as DEPLOYER_ADDRESS
+  --keystore <file>                     keystore file; signs as DEPLOYER_ADDRESS
+  --password-file <file>                with --account or --keystore; without it each broadcast step prompts
+  --unlocked                            anvil nodes only: the node sends as DEPLOYER_ADDRESS (dev account or
+                                        impersonated); adds --no-storage-caching, turns verification off
 Options:
   --reporter-gas-multiplier <percent>   default 130, 1200 on repriced chains (Tempo)
   --adapter-gas-multiplier <percent>
   --no-verify                           skip forge verify-contract (always off on 31337/1337)
 REPORTER_CHAIN_ID and ADAPTER_CHAIN_ID come from the shell or .env and must match the RPCs.
+Never pass a key, password or mnemonic as an argument: --private-key, --password, --mnemonic and -i are refused.
 EOF
 }
 
 # ----------------------------
 # Parse args
 # ----------------------------
+# The value of a signer flag: present, non-empty and not another option.
+_signer_value() {
+  local flag="$1" what="$2"
+  shift 2
+  if [[ $# -lt 1 || -z "$1" || "$1" == -* ]]; then
+    echo "❌ $flag needs $what" >&2
+    return 1
+  fi
+}
+# A path as given, or under the caller's directory when relative.
+_abs_path() { if [[ "$1" == /* ]]; then printf '%s' "$1"; else printf '%s/%s' "$CALLER_PWD" "$1"; fi; }
+
 while [[ $# -gt 0 ]]; do
   case $1 in
+    --account)
+      _signer_value --account "a keystore name" "${@:2}" || exit 1
+      ACCOUNT_NAME="$2" N_ACCOUNT=$((N_ACCOUNT + 1))
+      shift 2
+      ;;
+    --keystore)
+      _signer_value --keystore "a keystore file" "${@:2}" || exit 1
+      KEYSTORE_PATH="$(_abs_path "$2")" N_KEYSTORE=$((N_KEYSTORE + 1))
+      shift 2
+      ;;
+    --password-file)
+      _signer_value --password-file "a file holding the keystore password" "${@:2}" || exit 1
+      PASSWORD_FILE="$(_abs_path "$2")" N_PASSWORD_FILE=$((N_PASSWORD_FILE + 1))
+      shift 2
+      ;;
+    --unlocked) N_UNLOCKED=$((N_UNLOCKED + 1)); shift ;;
+    # Secrets never go on a command line (ps and shell history show it). Only the flag name is printed.
+    --private-key* | --password | --password=* | --mnemonic* | -i | --interactive*)
+      echo "❌ ${1%%=*} is refused: this script never takes a key, password or mnemonic as an argument. Sign with"
+      echo "   --account or --keystore (and --password-file), or DEPLOYER_KEY in .env (README, Signing)"
+      exit 1
+      ;;
     --reporter-chain)
       REPORTER_CHAIN="${2:-}"
       shift 2 || { echo "❌ --reporter-chain needs a value"; exit 1; }
@@ -105,8 +163,18 @@ while [[ $# -gt 0 ]]; do
       usage
       exit 0
       ;;
+    # Nothing after a "=" is printed, and nothing of an argument that is not an option: either could be a secret.
+    -*)
+      if [[ "$1" == *=* ]]; then
+        echo "❌ Unknown argument: ${1%%=*}=… (value not shown; pass a value as the next argument)"
+      else
+        echo "❌ Unknown argument: $1"
+      fi
+      usage
+      exit 1
+      ;;
     *)
-      echo "❌ Unknown argument: $1"
+      echo "❌ Unexpected argument (not shown): it is not an option, nor the value of the option before it"
       usage
       exit 1
       ;;
@@ -155,6 +223,106 @@ for v in "$REPORTER_GAS_MULT" "$ADAPTER_GAS_MULT"; do
     echo "⚠️  gas multiplier $v is below 100: forge will set gas limits under its own estimate"
   fi
 done
+
+# ----------------------------
+# Signer flags (no RPC yet). Only run_step's broadcasting forge call gets them (README, Signing).
+# ----------------------------
+for pair in "--account:$N_ACCOUNT" "--keystore:$N_KEYSTORE" "--unlocked:$N_UNLOCKED" "--password-file:$N_PASSWORD_FILE"; do
+  if ((${pair##*:} > 1)); then
+    echo "❌ ${pair%:*} is given ${pair##*:} times: pass it once"
+    exit 1
+  fi
+done
+if ((N_ACCOUNT + N_KEYSTORE + N_UNLOCKED > 1)); then
+  given=()
+  ((N_ACCOUNT == 0)) || given+=(--account)
+  ((N_KEYSTORE == 0)) || given+=(--keystore)
+  ((N_UNLOCKED == 0)) || given+=(--unlocked)
+  echo "❌ pass one signer, not ${given[*]}: --account <name>, --keystore <file> or --unlocked (or none for DEPLOYER_KEY)"
+  exit 1
+fi
+SIGNER_MODE=raw
+((N_ACCOUNT == 0)) || SIGNER_MODE=account
+((N_KEYSTORE == 0)) || SIGNER_MODE=keystore
+((N_UNLOCKED == 0)) || SIGNER_MODE=unlocked
+if ((N_PASSWORD_FILE == 1)); then
+  if [[ "$SIGNER_MODE" != account && "$SIGNER_MODE" != keystore ]]; then
+    echo "❌ --password-file goes with --account or --keystore only"
+    exit 1
+  fi
+  if [[ ! -f "$PASSWORD_FILE" || ! -r "$PASSWORD_FILE" ]]; then
+    echo "❌ --password-file $PASSWORD_FILE is not a readable regular file"
+    exit 1
+  fi
+fi
+if [[ "$SIGNER_MODE" == keystore && (! -f "$KEYSTORE_PATH" || ! -r "$KEYSTORE_PATH") ]]; then
+  echo "❌ --keystore $KEYSTORE_PATH is not a readable regular file (pass the keystore file, not its folder)"
+  exit 1
+fi
+
+# The flags run_step passes to the broadcasting forge call, and FORGE_EXTRA to every forge script call.
+SIGNER=()
+FORGE_EXTRA=()
+case "$SIGNER_MODE" in
+  account) SIGNER=(--account "$ACCOUNT_NAME") ;;
+  keystore) SIGNER=(--keystore "$KEYSTORE_PATH") ;;
+  # A local fork that keeps a real chain id otherwise serves forge cached state (an anvil_setBalance goes unseen).
+  unlocked)
+    SIGNER=(--unlocked)
+    FORGE_EXTRA=(--no-storage-caching)
+    ;;
+esac
+((N_PASSWORD_FILE == 0)) || SIGNER+=(--password-file "$PASSWORD_FILE")
+
+# ----------------------------
+# Ambient settings (no RPC yet)
+# ----------------------------
+# forge and cast read these from the shell and from .env as wallet, sender, chain, verifier, config or log settings
+# (forge reads DAPP_* like FOUNDRY_*; cast wallet address reads TEMPO_*, forge script does not), so the account
+# checked below and the signer could differ. Names only are printed, never values.
+_ambient_name() {
+  case "$1" in
+    FOUNDRY_PROFILE) return 1 ;;
+    ETH_* | FOUNDRY_* | DAPP_* | TEMPO_* | CHAIN | VERIFIER_URL | VERIFIER_API_KEY | RUST_LOG) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+ambient=()
+while IFS= read -r name; do
+  if _ambient_name "$name"; then ambient+=("$name (shell)"); fi
+done < <(compgen -e)
+if [[ -f "$ROOT/.env" ]]; then
+  while IFS= read -r name; do
+    if _ambient_name "$name"; then ambient+=("$name (.env)"); fi
+  done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=.*/\2/p' "$ROOT/.env")
+fi
+if ((${#ambient[@]} > 0)); then
+  echo "❌ unset these (values not shown): forge and cast read them as wallet, sender, chain, verifier, config or log"
+  echo "   settings, so the signer could differ from the account this script checks. FOUNDRY_PROFILE is allowed."
+  printf '     %s\n' "${ambient[@]}"
+  exit 1
+fi
+
+# DEPLOYER_KEY is never read into a variable here: these only test whether it is set. Blank (also "" or '') counts
+# as unset, as in the Solidity scripts.
+_KEY_LINE='^[[:space:]]*(export[[:space:]]+)?DEPLOYER_KEY[[:space:]]*='
+_KEY_BLANK="${_KEY_LINE}"'[[:space:]]*(""|'"''"')?[[:space:]]*(#.*)?$'
+_key_lines_in_env() {
+  local n
+  n="$(grep -cE "$_KEY_LINE" "$ROOT/.env" 2>/dev/null || true)"
+  printf '%s' "${n:-0}"
+}
+_key_nonblank_in_env() { grep -E "$_KEY_LINE" "$ROOT/.env" 2>/dev/null | grep -qvE "$_KEY_BLANK"; }
+if [[ "$SIGNER_MODE" != raw ]]; then
+  if [[ -n "${DEPLOYER_KEY:+x}" ]]; then
+    echo "❌ DEPLOYER_KEY is set in the shell (value not shown): --$SIGNER_MODE signs without it. Unset it"
+    exit 1
+  fi
+  if _key_nonblank_in_env; then
+    echo "❌ .env sets DEPLOYER_KEY (value not shown): --$SIGNER_MODE signs without it. Leave it empty there"
+    exit 1
+  fi
+fi
 
 # ----------------------------
 # Preflight
@@ -218,11 +386,105 @@ if [[ "$REPORTER_ID" == "$ADAPTER_ID" ]]; then
   exit 1
 fi
 
-# Verification per side: off with --no-verify, and on local chains (nothing to verify against).
+# ----------------------------
+# Signer pre-check: in every mode, before any forge call (README, Signing)
+# ----------------------------
+# Lower case without ${x,,}, which bash 3.2 (macOS) lacks.
+_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+# DEPLOYER_ADDRESS is printed only once it is an address: a key pasted there by mistake is never echoed.
+DEPLOYER="$(_env_get DEPLOYER_ADDRESS)" || exit 1
+if [[ -n "$DEPLOYER" ]]; then
+  if [[ ! "$DEPLOYER" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
+    echo "❌ DEPLOYER_ADDRESS is not an address, 0x and 40 hex digits (value not shown)"
+    exit 1
+  fi
+  if [[ "$DEPLOYER" =~ ^0x0{40}$ ]]; then
+    echo "❌ DEPLOYER_ADDRESS is the zero address"
+    exit 1
+  fi
+  # forge sees the address checked here: a blank shell value would otherwise hide the one in .env from forge.
+  export DEPLOYER_ADDRESS="$DEPLOYER"
+fi
+if [[ "$SIGNER_MODE" == raw ]]; then
+  # forge reads a shell value before .env, and a blank one in the shell hides the key in .env.
+  if [[ -n "${DEPLOYER_KEY+x}" ]]; then
+    if [[ -z "${DEPLOYER_KEY:+x}" ]]; then
+      echo "❌ DEPLOYER_KEY is blank in the shell, which hides any key in .env from forge: unset it, or sign with"
+      echo "   --account or --keystore (README, Signing)"
+      exit 1
+    fi
+    SIGNER_DESC="DEPLOYER_KEY, a raw key (from the shell)"
+  else
+    n="$(_key_lines_in_env)"
+    if ((n > 1)); then
+      echo "❌ DEPLOYER_KEY is set $n times in .env: keep one line"
+      exit 1
+    fi
+    if ! _key_nonblank_in_env; then
+      echo "❌ no signer: set DEPLOYER_KEY in .env or the shell (a raw key), or set DEPLOYER_ADDRESS and pass"
+      echo "   --account <name> or --keystore <file> (README, Signing)"
+      exit 1
+    fi
+    SIGNER_DESC="DEPLOYER_KEY, a raw key (from .env)"
+  fi
+  if [[ -n "$DEPLOYER" ]]; then
+    DEPLOYER_DESC="$DEPLOYER (DEPLOYER_ADDRESS; forge refuses it unless it is DEPLOYER_KEY's address)"
+  else
+    DEPLOYER_DESC="DEPLOYER_KEY's address (set DEPLOYER_ADDRESS to have it shown and checked here)"
+  fi
+else
+  if [[ -z "$DEPLOYER" ]]; then
+    echo "❌ --$SIGNER_MODE signs as DEPLOYER_ADDRESS: set it in .env or the shell"
+    exit 1
+  fi
+  # A blank shell value hides .env's DEPLOYER_KEY from forge, so the raw-key branch of the scripts cannot run.
+  export DEPLOYER_KEY=
+  case "$SIGNER_MODE" in
+    account | keystore)
+      if [[ "$SIGNER_MODE" == account ]]; then
+        SIGNER_DESC="keystore account $ACCOUNT_NAME (~/.foundry/keystores)"
+      else
+        SIGNER_DESC="keystore file $KEYSTORE_PATH"
+      fi
+      if ((N_PASSWORD_FILE == 1)); then
+        SIGNER_DESC="$SIGNER_DESC, password file $PASSWORD_FILE"
+      else
+        SIGNER_DESC="$SIGNER_DESC, password prompted here and at each broadcasting step"
+      fi
+      # The keystore must hold DEPLOYER_ADDRESS: forge would refuse only after a step's body wrote the route file.
+      if ! signer="$(cast wallet address "${SIGNER[@]}")"; then
+        echo "❌ cast wallet address could not open the keystore (error above): nothing was sent"
+        exit 1
+      fi
+      if [[ "$(_lower "$signer")" != "$(_lower "$DEPLOYER")" ]]; then
+        echo "❌ the keystore signs as $signer, but DEPLOYER_ADDRESS is $DEPLOYER: nothing was sent"
+        exit 1
+      fi
+      DEPLOYER_DESC="$DEPLOYER (DEPLOYER_ADDRESS, the keystore's address)"
+      ;;
+    unlocked)
+      for side in reporter adapter; do
+        if [[ "$side" == reporter ]]; then rpc="$REPORTER_CHAIN"; else rpc="$ADAPTER_CHAIN"; fi
+        if ! cast rpc --rpc-url "$rpc" anvil_nodeInfo >/dev/null 2>&1; then
+          echo "❌ --unlocked is for anvil nodes only: the $side RPC ($rpc) does not answer anvil_nodeInfo"
+          exit 1
+        fi
+      done
+      SIGNER_DESC="--unlocked: both anvil nodes send as DEPLOYER_ADDRESS (a dev account, or impersonate it first)"
+      DEPLOYER_DESC="$DEPLOYER (DEPLOYER_ADDRESS)"
+      ;;
+  esac
+fi
+
+# Verification per side: off with --no-verify, with --unlocked, and on local chains (nothing to verify against).
 _verify_on() {
   local side="$1" id="$2"
   if $NO_VERIFY; then
     echo "ℹ️  $side chain: verification off (--no-verify)" >&2
+    echo false
+  elif [[ "$SIGNER_MODE" == unlocked ]]; then
+    # A fork keeps the real chain id: verifying would upload sources for contracts that exist only locally.
+    echo "ℹ️  $side chain: verification off (--unlocked, a local anvil node)" >&2
     echo false
   elif [[ "$id" == "31337" || "$id" == "1337" ]]; then
     echo "ℹ️  $side chain: verification off (local chain $id)" >&2
@@ -283,6 +545,8 @@ echo "  Reporter chain: $REPORTER_CHAIN"
 echo "  Adapter chain:  $ADAPTER_CHAIN"
 echo "  Reporter gas multiplier: ${REPORTER_GAS_MULT:-default(130)}"
 echo "  Adapter gas multiplier:  ${ADAPTER_GAS_MULT:-default(130)}"
+echo "  Signer:   $SIGNER_DESC"
+echo "  Deployer: $DEPLOYER_DESC"
 
 # ----------------------------
 # Helpers
@@ -295,7 +559,8 @@ simulate() {
   local side="$1" target="$2" what="$3"
   shift 3
   echo "🔎 $what ($side chain)"
-  if ! forge script "$target" --via-ir --rpc-url "$(_rpc "$side")" ${1+"$@"}; then
+  # No signer flags: a simulation needs none, and forge would open a --password-file even here.
+  if ! forge script "$target" --via-ir --rpc-url "$(_rpc "$side")" ${FORGE_EXTRA[@]+"${FORGE_EXTRA[@]}"} ${1+"$@"}; then
     echo "❌ $what failed on the $side chain: nothing was broadcast by this call"
     exit 1
   fi
@@ -467,7 +732,9 @@ run_step() {
     exit 130
   fi
 
-  forge script "$target" --via-ir --rpc-url "$(_rpc "$side")" ${gas[@]+"${gas[@]}"} --broadcast --slow || rc=$?
+  # The only forge call that gets the signer flags.
+  forge script "$target" --via-ir --rpc-url "$(_rpc "$side")" ${gas[@]+"${gas[@]}"} \
+    ${FORGE_EXTRA[@]+"${FORGE_EXTRA[@]}"} ${SIGNER[@]+"${SIGNER[@]}"} --broadcast --slow || rc=$?
   if ((rc != 0)); then
     _step_failed "$side" "$target"
   fi
@@ -564,9 +831,6 @@ verify_new_contracts() {
     printf '     %s\n' "${failed[@]}"
   fi
 }
-
-# Lower case without ${x,,}, which bash 3.2 (macOS) lacks.
-_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
 # One getter of a Vea contract, empty when the call fails. Only the first word is kept (cast may append " [3.6e3]").
 _vea_get() {

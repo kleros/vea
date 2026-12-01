@@ -10,7 +10,6 @@ contract DeployYaho is HashiInputs {
     /// @dev Reuses the route's Yaho (YAHO_ADDRESS or state `.yaho`) without a transaction, unless FORCE_NEW_HASHI
     /// asks for a new one.
     function run() external returns (address) {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
         _requireReporterChain();
         bool force = _hashiForceNew();
         address existing = _tryResolveYaho();
@@ -21,7 +20,7 @@ contract DeployYaho is HashiInputs {
             return yaho;
         }
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         Yaho deployed = new Yaho();
         vm.stopBroadcast();
 

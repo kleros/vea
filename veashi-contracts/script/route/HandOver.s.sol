@@ -95,13 +95,11 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
     string private unset;
 
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        // A DEPLOYER_ADDRESS that is not this key's address reverts here, before any broadcast, not in the closing
+        // A DEPLOYER_ADDRESS that is not DEPLOYER_KEY's address reverts here, before any broadcast, not in the closing
         // check().
-        _checkDeployer();
-        _handOverSetup(vm.addr(pk));
+        _handOverSetup(_deployer());
         _handOverPhase1(false);
-        _handOverExecute(pk);
+        _handOverExecute();
         _handOverPhase3(false);
     }
 
@@ -109,7 +107,7 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
     /// of this side is governed by the target and holds the expected values. The deployer is DEPLOYER_ADDRESS when
     /// set, so a governor signer needs no key, else the DEPLOYER_KEY address.
     function check() external {
-        _handOverSetup(_checkDeployer());
+        _handOverSetup(_deployer());
         _handOverPhase1(true);
         _handOverPhase3(true);
     }
@@ -862,7 +860,7 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
                         PHASE 2: ONE BROADCAST
     //////////////////////////////////////////////////////////////*/
 
-    function _handOverExecute(uint256 pk) private {
+    function _handOverExecute() private {
         bool any;
         for (uint256 i = 0; i < entries.length; i++) {
             if (entries[i].status == HandOverStatus.TODO) any = true;
@@ -872,7 +870,7 @@ contract HandOver is DispatcherCheck, VeaInputs, DeBridgeInputs, AxelarInputs, C
             return;
         }
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         for (uint256 i = 0; i < entries.length; i++) {
             HandOverEntry memory e = entries[i];
             if (e.status != HandOverStatus.TODO) continue;
