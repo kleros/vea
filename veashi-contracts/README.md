@@ -1,6 +1,6 @@
 ## Contracts
 
-**This directory contains the core smart contracts for bridging with Hashi using five bridges: LayerZero, Vea, Chainlink CCIP, deBridge and Axelar. It also includes the deployment scripts that set up, configure and hand over cross-chain routes between networks.**
+**This directory contains the core smart contracts for bridging with Hashi using six bridges: LayerZero, Vea, Chainlink CCIP, deBridge, Axelar and Circle CCTP v2. It also includes the deployment scripts that set up, configure and hand over cross-chain routes between networks.**
 
 ## Relevant links
 
@@ -9,7 +9,8 @@
 [LayerZero](https://docs.layerzero.network/v2/developers/evm/overview) <br>
 [CCIP](https://docs.chain.link/ccip) <br>
 [deBridge](https://docs.debridge.finance/) <br>
-[Axelar](https://docs.axelar.dev/)
+[Axelar](https://docs.axelar.dev/) <br>
+[Circle CCTP](https://developers.circle.com/cctp)
 
 ## Usage
 
@@ -41,7 +42,7 @@ Every route must keep one invariant: the gateway's Yaho, every reporter's `YAHO(
 
 1. Copy `.env.example` to `.env` and fill one route. The example is Arbitrum One (42161) -> Story (1514): only the values verified for it are filled, every other key is blank. A blank key counts as unset, and a script that needs it fails and names it. For the deployer, set `DEPLOYER_KEY` (a raw key), or `DEPLOYER_ADDRESS` with an empty `DEPLOYER_KEY` to sign with a keystore ([Signing](#signing)). Set each key once: forge keeps the first line of a key set twice, and deploy-route.sh refuses a `.env` that sets a key it reads itself (`REPORTER_CHAIN_ID`, `ADAPTER_CHAIN_ID`, and `VEA_INBOX` / `VEA_OUTBOX` with `--vea`) more than once. A value exported in the shell wins over `.env`. If `broadcast/<REPORTER_CHAIN_ID>-<ADAPTER_CHAIN_ID>.json` exists without `stateVersion` (the example pair 42161-1514 has one), every script refuses the pair: archive that file first, as [Route state](#route-state) describes.
 
-2. Deploy Hashi and the bridges. Pass `--hashi` plus one flag per bridge (`--lz`, `--vea`, `--ccip`, `--debridge`, `--axelar`):
+2. Deploy Hashi and the bridges. Pass `--hashi` plus one flag per bridge (`--lz`, `--vea`, `--ccip`, `--debridge`, `--axelar`, `--cctp`):
 
    ```shell
    $ export REPORTER_RPC=https://arb1.arbitrum.io/rpc
@@ -50,6 +51,8 @@ Every route must keep one invariant: the gateway's Yaho, every reporter's `YAHO(
    ```
 
    The script checks that each RPC is the chain `REPORTER_CHAIN_ID` / `ADAPTER_CHAIN_ID` names, runs the [preflight](#preflight) on both chains (the second runs even when the first fails, so one run shows both chains' problems), then deploys and configures each bridge in turn. `--hashi` reuses an existing Yaho and Yaru (`YAHO_ADDRESS` / `YARU_ADDRESS` or the route file) and deploys only what is missing. At the end it runs one `forge verify-contract --guess-constructor-args` per contract deployed in this run; a failed verification only warns and prints the command to rerun.
+
+   To add a bridge to a route that is already deployed, run again with only that bridge's flag. `--hashi` may stay or go: without it the preflight takes the route's Yaho and Yaru from the route file (or `YAHO_ADDRESS` / `YARU_ADDRESS`) and checks that the Yaru serves that Yaho. The route file keeps every key it has and gains the new bridge's. When the gateway already exists, set `DISPATCHER_ADDRESS` to it: each new reporter is then pointed at the gateway inside its own deploy step, so step 4 has nothing left to do for it.
 
    Every forge step that sends transactions on Story (1514), here, in step 6 and in [Recovery](#recovery), prints `Warning: EIP-3855 is not supported in one or more of the RPCs used. Unsupported Chain IDs: 1514.` forge takes this from its built-in chain list (it has no Shanghai flag for Story), not from the RPC. Story executes PUSH0 and the Cancun opcodes these contracts use, so ignore the warning there. On any other chain it names, check before going on: `cast call --rpc-url "$ADAPTER_RPC" --create 0x60015f5260205ff3` returns `0x…0001` when PUSH0 works.
 
@@ -117,6 +120,7 @@ Before the first transaction, deploy-route.sh simulates `script/route/Preflight.
 - has `LZ_EXECUTOR` quote `lzReceive` gas to `LZ_ADAPTER_EID`, so a DVN or any other contract that is not an executor for that pathway fails, with the send library's default executor named;
 - checks each Axelar chain name against `chainName()` of Axelar's InterchainTokenService on its own chain, case included, and only warns (the name goes unchecked) where that contract has no code or its `chainName()` call fails or returns no readable string;
 - refuses a Vea ArbToEth inbox whose `veaOutboxArbToEth()` is not `VEA_OUTBOX`;
+- checks each CCTP transmitter on its own chain: code, `localDomain()` equal to that side's domain key (`CCTP_REPORTER_DOMAIN` / `CCTP_ADAPTER_DOMAIN`), `version()` 1 and `maxMessageBodySize()` of at least 192 bytes (one message); and that the two domains differ and `CCTP_MIN_FINALITY_THRESHOLD` is 1000 or 2000;
 - logs the deployer (`DEPLOYER_ADDRESS`, else the `DEPLOYER_KEY` address) and refuses a `DEPLOYER_ADDRESS` that is zero or not the address of a set `DEPLOYER_KEY`;
 - checks that `KEEPER_ADDRESS` is not zero (and logs when the keeper is the deployer);
 - checks that a set `DISPATCHER_ADDRESS` is a `VouchedDispatcher` on the route's Yaho, and refuses a set `DISPATCHER_ADDRESS` when `--hashi` deploys a new Yaho (no Yaho yet, or `FORCE_NEW_HASHI`; the gateway cannot exist yet);
@@ -213,6 +217,16 @@ $ forge script script/axelar/DeployAxelarReporter.s.sol:DeployAxelarReporter --v
 $ forge script script/axelar/DeployAxelarAdapter.s.sol:DeployAxelarAdapter --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
 ```
 
+CCTP (the reporter first, the adapter trusts it; deploy-route.sh then checks the pair across both chains, see [CCTP](#cctp), and a hand run checks it with the same reads):
+
+```shell
+$ forge script script/cctp/DeployCCTPReporter.s.sol:DeployCCTPReporter --via-ir --rpc-url "$REPORTER_RPC" --broadcast --slow
+$ forge script script/cctp/DeployCCTPAdapter.s.sol:DeployCCTPAdapter --via-ir --rpc-url "$ADAPTER_RPC" --broadcast --slow
+$ cast call --rpc-url "$REPORTER_RPC" <cctpReporter> "domains(uint256)(uint32,bool)" "$ADAPTER_CHAIN_ID"
+$ cast call --rpc-url "$REPORTER_RPC" <cctpReporter> "minFinalityThreshold()(uint32)"
+$ cast call --rpc-url "$ADAPTER_RPC" <cctpAdapter> "sources(uint32)(uint256,bytes32,uint32)" "$CCTP_REPORTER_DOMAIN"
+```
+
 Dispatcher and handover, with the env of steps 4 and 6. Simulate HandOver on both chains before either broadcast, as deploy-route.sh does, and stop if either fails: the reporter-side run cannot see a refusal on the adapter side. Each `check()` is read-only: a governor signer can run it with `DEPLOYER_ADDRESS` set in place of `DEPLOYER_KEY`. With both set, every script refuses, before any transaction, a `DEPLOYER_ADDRESS` that is not the address of `DEPLOYER_KEY`. With a keystore, add its flags to the `--broadcast` lines only, as above. HandOver's `check()` needs the same `GOVERNOR_ADDRESS` / `REPORTER_GOVERNOR_ADDRESS` / `ADAPTER_GOVERNOR_ADDRESS` and `DISPATCHER_ADDRESS` / `DISPATCHER_YAHO` as the handover.
 
 ```shell
@@ -275,9 +289,20 @@ LayerZero and CCIP let the reporter choose the gas the message gets on the adapt
 - The keeper can move the gas limit (and the deBridge and Axelar fees) by at most 5% per update and once per hour with the default guardrails, and never off 0; the governor moves it freely.
 - A message that ran out of gas can be retried with more gas: `lzReceive` through the LayerZero executor, or CCIP manual execution.
 
+### CCTP
+
+`--cctp` deploys a `CCTPReporter` on the reporter chain and a `CCTPAdapter` on the adapter chain. They carry Hashi messages as Circle CCTP v2 plain messages (`MessageTransmitterV2.sendMessage`), which pay no bridge fee.
+
+- Inputs (`.env.example`, CCTP): each chain's `MessageTransmitterV2` (`CCTP_REPORTER_TRANSMITTER`, `CCTP_ADAPTER_TRANSMITTER`), each chain's CCTP domain (`CCTP_REPORTER_DOMAIN`, `CCTP_ADAPTER_DOMAIN`: Circle's domain numbers, not chain ids; 0 is Ethereum and is accepted) and `CCTP_MIN_FINALITY_THRESHOLD`, 1000 (confirmed) or 2000 (finalized).
+- The reporter step deploys the reporter, maps `ADAPTER_CHAIN_ID` to `CCTP_ADAPTER_DOMAIN` and, when `DISPATCHER_ADDRESS` is set, points the reporter at the gateway, all in one broadcast. The adapter step deploys the adapter and trusts the route's reporter from `CCTP_REPORTER_DOMAIN` at `CCTP_MIN_FINALITY_THRESHOLD`. Both setters refuse the local chain id and the local domain, so each side is configured with the other side's values.
+- One threshold per direction. Every message of a reporter asks for its `minFinalityThreshold`, whatever its destination, and the adapter refuses a message attested below its minimum for that reporter with `FinalityTooLow` (the message stays receivable and passes once Circle attests it at the minimum). Nothing on chain ties the two values together, so `CCTP_MIN_FINALITY_THRESHOLD` sets both.
+- After the adapter step, deploy-route.sh checks the pair across both chains with `cast call`: the reporter's `domains(ADAPTER_CHAIN_ID)` is `(CCTP_ADAPTER_DOMAIN, true)`; the adapter's `sources(CCTP_REPORTER_DOMAIN)` is `(REPORTER_CHAIN_ID, the reporter, CCTP_MIN_FINALITY_THRESHOLD)`; the reporter's `minFinalityThreshold()` equals `CCTP_MIN_FINALITY_THRESHOLD`; each contract's `MESSAGE_TRANSMITTER()` is its side's transmitter key; and each transmitter's `localDomain()` is its side's domain key. A mismatch fails the run. Both contracts stay recorded in the route file: correct them with the governor setters (`setDomainByChainId`, `setMinFinalityThreshold`, `setReporterByChain`).
+- Relaying. Nothing relays a CCTP plain message automatically. Circle attests the message off chain (finality 2000 takes 15 to 22 minutes from Arbitrum Sepolia). Anyone then takes the message bytes and the attestation from Circle's Iris API (`GET /v2/messages/<source domain>?transactionHash=<dispatch transaction>`; the `MessageSent` event carries no nonce, Iris fills it in) and calls `receiveMessage(message, attestation)` on the adapter chain's transmitter. The transmitter calls the adapter, which stores the hash under the source EVM chain id (`getHash(REPORTER_CHAIN_ID, messageId)`). Then `Yaru.executeMessages` delivers the Hashi message, as with any other bridge.
+- No funding. There is no `CCTP_REPORTER_FUNDING`, and the reporter has no `receive()`: a transfer to it reverts. Its keeper moves no value, so HandOver lets the deployer stay its keeper.
+
 ### Funding
 
-A paid reporter (LayerZero, CCIP, deBridge, Axelar) pays every bridge fee from its own balance, and Yaho calls every reporter of a message in one transaction, so one unfunded reporter reverts every dispatch that lists it. Vea charges no fee.
+A paid reporter (LayerZero, CCIP, deBridge, Axelar) pays every bridge fee from its own balance, and Yaho calls every reporter of a message in one transaction, so one unfunded reporter reverts every dispatch that lists it. Vea and CCTP charge no fee.
 
 - `<BRIDGE>_REPORTER_FUNDING` is a target balance in wei, not an amount to send: the step tops the reporter up to it, so rerunning ConfigureLZReporter never funds the LayerZero reporter twice. CCIP, deBridge and Axelar fund the reporter inside its deploy step, so a rerun of a failed deploy step funds the new reporter it deploys (see [Recovery](#recovery)). `0` skips funding (with a warning). It is required, so a missing value never leaves a reporter unfunded silently.
 - Each step quotes one dispatch first; a reverting quote means the route is misconfigured and stops the step even with funding 0.
