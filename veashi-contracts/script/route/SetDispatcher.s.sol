@@ -38,6 +38,8 @@ contract SetDispatcher is DispatcherCheck {
         // A DEPLOYER_ADDRESS that is not DEPLOYER_KEY's address reverts here, before any broadcast, not in the closing
         // check().
         address deployer = _deployer();
+        // Every mode names the account that signs, also raw mode without DEPLOYER_ADDRESS (no Preflight runs here).
+        console.log("deployer (signs every transaction of this step):", deployer);
         (address target, address yaho) = _dispatcherSetup();
         bool replace = _envFlag("REPLACE_DISPATCHER");
 
