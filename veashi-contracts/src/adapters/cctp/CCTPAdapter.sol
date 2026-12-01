@@ -125,6 +125,8 @@ contract CCTPAdapter is Adapter, Governed, IMessageHandlerV2 {
     }
 
     /// @notice Removes the source on `domain` and its reverse entry. Hashes stored before stay readable.
+    /// @dev A message in flight from `domain` is refused while the source is unset, and is stored under whichever
+    /// chain id the domain has when it is delivered.
     function unsetReporterByDomain(uint32 domain) external onlyByGovernor {
         uint256 chainId = _sources[domain].chainId;
         if (chainId == 0) revert SourceNotSet(domain);

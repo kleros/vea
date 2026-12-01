@@ -86,6 +86,7 @@ contract CCTPReporter is Reporter {
 
     /// @notice Removes the domain of `chainId`; a dispatch to it then reverts `ChainIdNotSupported`.
     function unsetDomainByChainId(uint256 chainId) external onlyByGovernor {
+        if (chainId == 0 || chainId == block.chainid) revert InvalidChainId(chainId);
         delete _domains[chainId];
         emit DomainSet(chainId, 0, false);
     }
