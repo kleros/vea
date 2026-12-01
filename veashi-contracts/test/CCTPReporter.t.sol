@@ -225,6 +225,27 @@ contract VACCTPReporterTest is VeashiTestBase {
         vm.stopPrank();
     }
 
+    /// RA3 (review C-1): `unsetDomainByChainId` refuses chain id 0 and the local chain like the set function, so a
+    /// slip does not report a removal while the intended route stays mapped. Control: a remote chain is removed.
+    function test_UnsetDomainByChainIdRefusals() public {
+        vm.startPrank(governor);
+        vm.expectRevert(abi.encodeWithSelector(CCTPReporter.InvalidChainId.selector, 0));
+        cctpReporter.unsetDomainByChainId(0);
+        vm.expectRevert(abi.encodeWithSelector(CCTPReporter.InvalidChainId.selector, ARBITRUM));
+        cctpReporter.unsetDomainByChainId(ARBITRUM);
+
+        (uint32 domain, bool isSet) = cctpReporter.domains(STORY);
+        assertEq(domain, STORY_CCTP_DOMAIN);
+        assertTrue(isSet);
+        vm.expectEmit(address(cctpReporter));
+        emit CCTPReporter.DomainSet(STORY, 0, false);
+        cctpReporter.unsetDomainByChainId(STORY);
+        vm.stopPrank();
+        (domain, isSet) = cctpReporter.domains(STORY);
+        assertEq(domain, 0);
+        assertFalse(isSet);
+    }
+
     /// RA2/TA3: only 1000 and 2000.
     function test_SetMinFinalityThresholdRefusals() public {
         uint32[6] memory bad = [uint32(0), 999, 1001, 1999, 2001, type(uint32).max];
