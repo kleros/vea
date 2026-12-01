@@ -1058,6 +1058,19 @@ _check_cctp_cmd() {
   printf 'script/deploy-route.sh --reporter-chain %s --adapter-chain %s --check-cctp' "$REPORTER_CHAIN" "$ADAPTER_CHAIN"
 }
 
+# DISPATCHER_ADDRESS as forge sees it in this run: the shell value when set (even blank), else .env. Prints nothing
+# when it is unset, blank or zero (the deploy scripts then set no dispatcher).
+_dispatcher_address() {
+  local d
+  if [[ -n "${DISPATCHER_ADDRESS+x}" ]]; then d="$DISPATCHER_ADDRESS"; else d="$(_env_get DISPATCHER_ADDRESS)" || return 1; fi
+  [[ -n "$d" ]] || return 0
+  if [[ ! "$d" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
+    echo "❌ DISPATCHER_ADDRESS is not an address, 0x and 40 hex digits (value not shown)" >&2
+    return 1
+  fi
+  [[ "$d" =~ ^0x0{40}$ ]] || printf '%s' "$d"
+}
+
 # One view of the CCTP pair check: `sig` on `addr` on the `side` chain must return exactly the ABI encoding of `want`
 # (space-separated values of the comma-separated `types`). Raw return data is compared, so a domain 0 and cast's
 # number formatting need no special case. A public RPC can lag or fail a read just after a deploy, so a failed read
@@ -1100,16 +1113,19 @@ _cctp_expect() {
 
 # The CCTP pair across both chains, after its steps or alone with --check-cctp: each deploy script reads back only
 # its own chain. Nothing on chain ties the adapter's minimum to the reporter's threshold, so both are compared with
-# CCTP_MIN_FINALITY_THRESHOLD. Exits 0 only when every comparison passed; the contracts stay recorded either way.
+# CCTP_MIN_FINALITY_THRESHOLD. The reporter must also accept the route's Yaho and, when DISPATCHER_ADDRESS is set in
+# this run, dispatch through it. Exits 0 only when every comparison passed; the contracts stay recorded either way.
 check_cctp_pair() {
-  local reporter adapter word
+  local reporter adapter yaho dispatcher word
   reporter="$(jq -r '.cctpReporter // empty' "$ROUTE_FILE" 2>/dev/null)" || reporter=""
   adapter="$(jq -r '.cctpAdapter // empty' "$ROUTE_FILE" 2>/dev/null)" || adapter=""
-  if [[ ! "$reporter" =~ ^0x[0-9a-fA-F]{40}$ || ! "$adapter" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
-    echo "❌ CCTP pair check: $ROUTE_FILE does not record both cctpReporter and cctpAdapter"
+  yaho="$(jq -r '.yaho // empty' "$ROUTE_FILE" 2>/dev/null)" || yaho=""
+  if [[ ! "$reporter" =~ ^0x[0-9a-fA-F]{40}$ || ! "$adapter" =~ ^0x[0-9a-fA-F]{40}$ || ! "$yaho" =~ ^0x[0-9a-fA-F]{40}$ ]]; then
+    echo "❌ CCTP pair check: $ROUTE_FILE does not record yaho, cctpReporter and cctpAdapter"
     print_unverified
     exit 1
   fi
+  dispatcher="$(_dispatcher_address)" || { print_unverified; exit 1; }
   CHECKING_CCTP=true
   CCTP_FIXES=()
   CCTP_UNREAD=0
@@ -1137,6 +1153,15 @@ check_cctp_pair() {
   _cctp_expect "CCTP_ADAPTER_TRANSMITTER localDomain()" adapter "$CCTP_ADAPTER_TRANSMITTER" "uint32" \
     "$CCTP_ADAPTER_DOMAIN" "CCTP_ADAPTER_DOMAIN or CCTP_ADAPTER_TRANSMITTER in .env is wrong: correct it, then check again" \
     "localDomain()" || true
+  _cctp_expect "cctpReporter YAHO()" reporter "$reporter" "address" "$yaho" \
+    "immutable: the reporter belongs to another Yaho than the route's; redeploy that contract" "YAHO()" || true
+  if [[ -n "$dispatcher" ]]; then
+    _cctp_expect "cctpReporter dispatcher()" reporter "$reporter" "address" "$dispatcher" \
+      "deploy-route.sh --set-dispatcher (REPLACE_DISPATCHER=true to replace another dispatcher), or the governor's setDispatcher($dispatcher)" \
+      "dispatcher()" || true
+  else
+    echo "   dispatcher() not compared: DISPATCHER_ADDRESS is not set in this run"
+  fi
   CHECKING_CCTP=false
   if ((${#CCTP_FIXES[@]} > 0)); then
     echo "❌ CCTP pair check failed: ${#CCTP_FIXES[@]} value(s) differ. Both contracts are deployed and recorded in"
