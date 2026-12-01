@@ -300,6 +300,33 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
+    /// RA10: the four checks run in this order. With every fault at once (wrong caller, wrong sender, finality one
+    /// below the source's, bad body) the caller check answers; removing one fault at a time brings out the sender,
+    /// then the finality, then the body. Control: with all four removed, the same nonce is stored.
+    function test_ChecksRunInOrder() public {
+        MockMessageTransmitterV2 rogue = new MockMessageTransmitterV2(STORY_CCTP_DOMAIN);
+        for (uint8 i = 0; i < 4; i++) {
+            uint256 snapshot = vm.snapshotState();
+            Delivery memory d = _prepare(Route(i));
+            uint32 required = _threshold(d.route);
+            d.via = _isDirect(d.route) ? stranger : address(rogue);
+            d.sender = _pad(stranger);
+            d.finality = required - 1;
+            d.body = hex"01";
+            _refuse(d, abi.encodeWithSelector(CCTPAdapter.NotMessageTransmitter.selector, d.via));
+
+            d.via = address(storyTransmitter);
+            _refuse(d, _unauthorized(d));
+            d.sender = _pad(address(cctpReporter));
+            _refuse(d, abi.encodeWithSelector(CCTPAdapter.FinalityTooLow.selector, required - 1, required));
+            d.finality = required;
+            _refuse(d, abi.encodeWithSelector(CCTPAdapter.InvalidPayload.selector));
+            d.body = _body(ID, HASH);
+            _accept(d, ARBITRUM);
+            vm.revertToState(snapshot);
+        }
+    }
+
     /// TA2 (h), RA10.4: a malformed body, empty arrays, and either array longer than the other revert
     /// `InvalidPayload`. Only the exact layout of `abi.encode(ids, hashes)` is accepted. Control: the same nonce with
     /// a well-formed body.

@@ -367,7 +367,8 @@ contract VACCTPReporterTest is VeashiTestBase {
     // ---------- helpers ----------
 
     /// @dev Dispatches `data` through the gateway and the real Yaho with the CCTP reporter alone, expects the exact
-    /// `sendMessage` call once, and returns the MessageSent bytes and the body they should carry.
+    /// `sendMessage` call once and the receipt bytes32(0) (RA5: Circle assigns the nonce off-chain), and returns the
+    /// MessageSent bytes and the body they should carry.
     function _dispatchAndCapture(
         uint256 targetChainId,
         uint32 domain,
@@ -383,8 +384,11 @@ contract VACCTPReporterTest is VeashiTestBase {
             1
         );
         vm.recordLogs();
-        gateway.dispatch(targetChainId, 1, receiver, data, r, a);
+        (uint256 id, bytes32[] memory receipts) = gateway.dispatch(targetChainId, 1, receiver, data, r, a);
         message = _sentMessage(vm.getRecordedLogs());
+        assertEq(id, messageId);
+        assertEq(receipts.length, 1);
+        assertEq(receipts[0], bytes32(0), "the reporter's receipt");
     }
 
     /// @dev Every header field, then the whole message byte for byte.
