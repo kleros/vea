@@ -82,7 +82,8 @@ Signer (at most one; README, Signing):
   --keystore <file>                     keystore file; signs as DEPLOYER_ADDRESS
   --password-file <file>                with --account or --keystore; without it each broadcast step prompts
   --unlocked                            anvil nodes only: the node sends as DEPLOYER_ADDRESS (dev account or
-                                        impersonated); adds --no-storage-caching, turns verification off
+                                        impersonated); turns verification off
+On an anvil node (any signer) every forge script call gets --no-storage-caching: a fork keeps the real chain id.
 Options:
   --reporter-gas-multiplier <percent>   default 130, 1200 on repriced chains (Tempo)
   --adapter-gas-multiplier <percent>
@@ -279,17 +280,12 @@ if [[ "$SIGNER_MODE" == keystore && (! -f "$KEYSTORE_PATH" || ! -r "$KEYSTORE_PA
   exit 1
 fi
 
-# The flags run_step passes to the broadcasting forge call, and FORGE_EXTRA to every forge script call.
+# The flags run_step passes to the broadcasting forge call.
 SIGNER=()
-FORGE_EXTRA=()
 case "$SIGNER_MODE" in
   account) SIGNER=(--account "$ACCOUNT_NAME") ;;
   keystore) SIGNER=(--keystore "$KEYSTORE_PATH") ;;
-  # A local fork that keeps a real chain id otherwise serves forge cached state (an anvil_setBalance goes unseen).
-  unlocked)
-    SIGNER=(--unlocked)
-    FORGE_EXTRA=(--no-storage-caching)
-    ;;
+  unlocked) SIGNER=(--unlocked) ;;
 esac
 ((N_PASSWORD_FILE == 0)) || SIGNER+=(--password-file "$PASSWORD_FILE")
 
@@ -559,6 +555,24 @@ else
   esac
 fi
 
+# A local anvil fork keeps the real chain id, and forge would serve it state cached for that chain id (after
+# anvil_setBalance forge still read the old balance). So every forge script call (simulation and broadcast) on an RPC
+# that answers anvil_nodeInfo gets --no-storage-caching, in every signing mode. --unlocked checked both RPCs above;
+# in the other modes the probe is not fatal (a public RPC refuses the method).
+NO_CACHE_REPORTER=false
+NO_CACHE_ADAPTER=false
+if [[ "$SIGNER_MODE" == unlocked ]]; then
+  NO_CACHE_REPORTER=true
+  NO_CACHE_ADAPTER=true
+else
+  if cast rpc --rpc-url "$REPORTER_CHAIN" anvil_nodeInfo >/dev/null 2>&1; then NO_CACHE_REPORTER=true; fi
+  if cast rpc --rpc-url "$ADAPTER_CHAIN" anvil_nodeInfo >/dev/null 2>&1; then NO_CACHE_ADAPTER=true; fi
+fi
+_no_cache() { if [[ "$1" == reporter ]]; then $NO_CACHE_REPORTER; else $NO_CACHE_ADAPTER; fi; }
+for side in reporter adapter; do
+  if _no_cache "$side"; then echo "ℹ️  $side chain: an anvil node, every forge script call gets --no-storage-caching"; fi
+done
+
 # Verification per side: off with --no-verify, with --unlocked, and on local chains (nothing to verify against).
 _verify_on() {
   local side="$1" id="$2"
@@ -639,11 +653,12 @@ _id() { if [[ "$1" == reporter ]]; then echo "$REPORTER_ID"; else echo "$ADAPTER
 
 # A forge script call that never broadcasts (preflight, simulation, check()). Exits 1 when it fails.
 simulate() {
-  local side="$1" target="$2" what="$3"
+  local side="$1" target="$2" what="$3" extra=()
   shift 3
   echo "🔎 $what ($side chain)"
+  if _no_cache "$side"; then extra=(--no-storage-caching); fi
   # No signer flags: a simulation needs none, and forge would open a --password-file even here.
-  if ! forge script "$target" --via-ir --rpc-url "$(_rpc "$side")" ${FORGE_EXTRA[@]+"${FORGE_EXTRA[@]}"} ${1+"$@"}; then
+  if ! forge script "$target" --via-ir --rpc-url "$(_rpc "$side")" ${extra[@]+"${extra[@]}"} ${1+"$@"}; then
     echo "❌ $what failed on the $side chain: nothing was broadcast by this call"
     exit 1
   fi
@@ -788,13 +803,14 @@ _record_created() {
 # Broadcasts one step. The script body writes the route file before forge sends its transactions, so a failed step
 # restores the file from a backup kept outside broadcast/.
 run_step() {
-  local side="$1" target="$2" gas=() rc=0
+  local side="$1" target="$2" gas=() extra=() rc=0
   # The ${a[@]+...} form keeps an empty array safe under set -u on bash 3.2 (macOS).
   if [[ "$side" == reporter ]]; then
     gas=(${REPORTER_GAS_FLAG[@]+"${REPORTER_GAS_FLAG[@]}"})
   else
     gas=(${ADAPTER_GAS_FLAG[@]+"${ADAPTER_GAS_FLAG[@]}"})
   fi
+  if _no_cache "$side"; then extra=(--no-storage-caching); fi
 
   STEP_BACKUP="$(mktemp "${TMPDIR:-/tmp}/deploy-route.XXXXXX")"
   if [[ -f "$ROUTE_FILE" ]]; then
@@ -817,7 +833,7 @@ run_step() {
 
   # The only forge call that gets the signer flags.
   forge script "$target" --via-ir --rpc-url "$(_rpc "$side")" ${gas[@]+"${gas[@]}"} \
-    ${FORGE_EXTRA[@]+"${FORGE_EXTRA[@]}"} ${SIGNER[@]+"${SIGNER[@]}"} --broadcast --slow || rc=$?
+    ${extra[@]+"${extra[@]}"} ${SIGNER[@]+"${SIGNER[@]}"} --broadcast --slow || rc=$?
   if ((rc != 0)); then
     _step_failed "$side" "$target"
   fi
