@@ -306,15 +306,83 @@ _ambient_name() {
     *) return 1 ;;
   esac
 }
+# .env is read here first, in one checked pass to its end (the last line too, with or without a final newline). forge
+# stops loading .env at the first line it cannot parse, silently on forge 1.8.1, so every key below that line would be
+# unset for forge (YAHO_ADDRESS, YARU_ADDRESS, DISPATCHER_ADDRESS, the bridge keys) while this script, which reads the
+# file line by line, sees them. So every line must be blank, a # comment, or one [export ]KEY=VALUE whose value is
+# empty, one token of printable ASCII without quotes, backslashes or $ (forge substitutes $NAME and fails on some
+# forms), or one quoted string (no backslash or $ between double quotes), optionally followed by " # comment".
+# Anything else is refused by line number. awk prints only line numbers, key names and whether each DEPLOYER_KEY line
+# is blank: no value reaches this script.
+_DOTENV_SCAN='{
+  line = $0
+  sub(/\r$/, "", line)
+  if (line ~ /^[ \t]*$/ || line ~ /^[ \t]*#/) next
+  if (!match(line, /^[ \t]*(export[ \t]+)?[A-Za-z_][A-Za-z0-9_.]*[ \t]*=/)) { print "bad " NR; next }
+  name = substr(line, 1, RLENGTH)
+  rest = substr(line, RLENGTH + 1)
+  sub(/^[ \t]+/, "", name)
+  if (name ~ /^export[ \t]+[A-Za-z_]/) sub(/^export[ \t]+/, "", name)
+  sub(/[ \t]*=$/, "", name)
+  sub(/^[ \t]+/, "", rest)
+  val = ""
+  if (rest != "" && rest !~ /^#/) {
+    c = substr(rest, 1, 1)
+    if (c == "\"") ok = match(rest, /^"[^"\\$]*"/)
+    else if (c == q) ok = match(rest, "^" q "[^" q "]*" q)
+    else {
+      match(rest, /^[^ \t]+/)
+      val = substr(rest, 1, RLENGTH)
+      ok = val !~ /[^!-~]/ && val !~ /["\\$]/ && !index(val, q)
+    }
+    if (!ok) { print "bad " NR; next }
+    val = substr(rest, 1, RLENGTH)
+    rest = substr(rest, RLENGTH + 1)
+    if (rest !~ /^[ \t]*$/ && rest !~ /^[ \t]+#/) { print "bad " NR; next }
+  }
+  print "name " name
+  if (name == "DEPLOYER_KEY") print "key " ((val == "" || val == "\"\"" || val == q q) ? 0 : 1)
+}'
+DOTENV_NAMES=()
+DOTENV_KEY_LINES=0
+DOTENV_KEY_NONBLANK=false
+if [[ -e "$ROOT/.env" ]]; then
+  if [[ ! -f "$ROOT/.env" || ! -r "$ROOT/.env" ]]; then
+    echo "❌ .env is not a readable regular file"
+    exit 1
+  fi
+  if ! scan="$(LC_ALL=C awk -v q="'" "$_DOTENV_SCAN" "$ROOT/.env")"; then
+    echo "❌ .env could not be read to its end (awk failed): nothing was run"
+    exit 1
+  fi
+  bad=()
+  while IFS=' ' read -r kind item; do
+    case "$kind" in
+      bad) bad+=("$item") ;;
+      name) DOTENV_NAMES+=("$item") ;;
+      key)
+        DOTENV_KEY_LINES=$((DOTENV_KEY_LINES + 1))
+        [[ "$item" == 0 ]] || DOTENV_KEY_NONBLANK=true
+        ;;
+    esac
+  done <<<"$scan"
+  if ((${#bad[@]} > 0)); then
+    if ((${#bad[@]} == 1)); then lines="line ${bad[*]}"; else lines="lines ${bad[*]}"; fi
+    echo "❌ .env $lines: not blank, a # comment, or one [export ]KEY=VALUE line (content not shown). The value must be"
+    echo "   empty, one token without spaces, quotes, backslashes or \$, or one quoted string (no backslash or \$ inside"
+    echo "   double quotes), optionally followed by \" # comment\". forge stops loading .env at the first line it cannot"
+    echo "   parse (without a warning on forge 1.8.1), so every key below it would be unset for forge."
+    exit 1
+  fi
+fi
+
 ambient=()
 while IFS= read -r name; do
   if _ambient_name "$name"; then ambient+=("$name (shell)"); fi
 done < <(compgen -e)
-if [[ -f "$ROOT/.env" ]]; then
-  while IFS= read -r name; do
-    if _ambient_name "$name"; then ambient+=("$name (.env)"); fi
-  done < <(sed -nE 's/^[[:space:]]*(export[[:space:]]+)?([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=.*/\2/p' "$ROOT/.env")
-fi
+for name in ${DOTENV_NAMES[@]+"${DOTENV_NAMES[@]}"}; do
+  if _ambient_name "$name"; then ambient+=("$name (.env)"); fi
+done
 if ((${#ambient[@]} > 0)); then
   echo "❌ unset these (values not shown): forge and cast read them as wallet, sender, chain, verifier, config or log"
   echo "   settings, so the signer could differ from the account this script checks. FOUNDRY_PROFILE is allowed."
@@ -322,16 +390,10 @@ if ((${#ambient[@]} > 0)); then
   exit 1
 fi
 
-# DEPLOYER_KEY is never read into a variable here: these only test whether it is set. Blank (also "" or '') counts
-# as unset, as in the Solidity scripts.
-_KEY_LINE='^[[:space:]]*(export[[:space:]]+)?DEPLOYER_KEY[[:space:]]*='
-_KEY_BLANK="${_KEY_LINE}"'[[:space:]]*(""|'"''"')?[[:space:]]*(#.*)?$'
-_key_lines_in_env() {
-  local n
-  n="$(grep -cE "$_KEY_LINE" "$ROOT/.env" 2>/dev/null || true)"
-  printf '%s' "${n:-0}"
-}
-_key_nonblank_in_env() { grep -E "$_KEY_LINE" "$ROOT/.env" 2>/dev/null | grep -qvE "$_KEY_BLANK"; }
+# DEPLOYER_KEY is never read into a variable here: the .env pass above only tells whether each line sets it. Blank
+# (also "" or '') counts as unset, as in the Solidity scripts.
+_key_lines_in_env() { printf '%s' "$DOTENV_KEY_LINES"; }
+_key_nonblank_in_env() { $DOTENV_KEY_NONBLANK; }
 if [[ "$SIGNER_MODE" != raw ]]; then
   if [[ -n "${DEPLOYER_KEY:+x}" ]]; then
     echo "❌ DEPLOYER_KEY is set in the shell (value not shown): --$SIGNER_MODE signs without it. Unset it"
