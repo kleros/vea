@@ -1238,9 +1238,10 @@ read_cctp_env() {
   _dispatcher_address >/dev/null || exit 1
 }
 
-# The read-only command that checks the recorded CCTP pair again (no signer, no forge, nothing sent).
+# The read-only command that checks the recorded CCTP pair again (no signer, no forge, nothing sent). The RPCs are
+# shell-quoted, so the line can be pasted as printed even when an RPC URL holds & or ?.
 _check_cctp_cmd() {
-  printf 'script/deploy-route.sh --reporter-chain %s --adapter-chain %s --check-cctp' "$REPORTER_CHAIN" "$ADAPTER_CHAIN"
+  printf 'script/deploy-route.sh --reporter-chain %q --adapter-chain %q --check-cctp' "$REPORTER_CHAIN" "$ADAPTER_CHAIN"
 }
 
 # DISPATCHER_ADDRESS as forge sees it in this run: the shell value when set (even blank), else .env. Prints nothing
