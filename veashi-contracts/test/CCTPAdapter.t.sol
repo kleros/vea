@@ -297,14 +297,22 @@ contract VACCTPAdapterTest is VeashiTestBase {
             }
         }
 
-        // Through the transmitter: the same nonce re-attested at 2000 goes through, policy unchanged.
+        // Through the transmitter: the refused message re-attested at 2000 goes through, policy unchanged. Only the
+        // executed finality changes: the requested threshold stays the 1000 the message was sent with.
         Delivery memory early = _default(Route.MockUnfinalized);
         uint256 snapshot = vm.snapshotState();
-        Delivery memory finalized = _default(Route.MockFinalized);
-        _accept(finalized, ARBITRUM);
+        bytes memory finalized = CCTPMessageV2.fill(_message(early), early.nonce, 2000);
+        (CCTPMessageV2.Header memory h, ) = CCTPMessageV2.decode(finalized);
+        assertEq(h.minFinalityThreshold, 1000, "requested threshold changed");
+        assertEq(h.finalityThresholdExecuted, 2000);
+        assertTrue(storyTransmitter.receiveMessage(finalized, ""));
+        assertEq(adapter.getHash(ARBITRUM, ID), HASH, "not stored under the chain id");
+        assertEq(adapter.getHash(ARBITRUM_CCTP_DOMAIN, ID), bytes32(0), "stored under the domain");
+        assertEq(storyTransmitter.usedNonces(NONCE), 1);
         (, , uint32 required) = adapter.sources(ARBITRUM_CCTP_DOMAIN);
         assertEq(required, 2000, "policy unchanged");
-        _send(finalized, abi.encodeWithSignature("Error(string)", "Nonce already used"));
+        vm.expectRevert(bytes("Nonce already used"));
+        storyTransmitter.receiveMessage(finalized, "");
         vm.revertToState(snapshot);
 
         // Separately: the same message at 1000 once the source is set to 1000.
@@ -341,7 +349,16 @@ contract VACCTPAdapterTest is VeashiTestBase {
         assertEq(adapter.getHash(OPTIMISM, ID + 1), keccak256("y hash"));
         assertEq(adapter.getHash(ARBITRUM, ID + 1), bytes32(0));
 
-        _accept(_default(Route.MockFinalized), ARBITRUM);
+        // X's message refused through the transmitter, re-attested at 2000: only the executed finality changes.
+        Delivery memory refused = _default(Route.MockUnfinalized);
+        bytes memory finalized = CCTPMessageV2.fill(_message(refused), refused.nonce, 2000);
+        (CCTPMessageV2.Header memory h, ) = CCTPMessageV2.decode(finalized);
+        assertEq(h.minFinalityThreshold, 1000, "requested threshold changed");
+        assertEq(h.finalityThresholdExecuted, 2000);
+        assertTrue(storyTransmitter.receiveMessage(finalized, ""));
+        assertEq(adapter.getHash(ARBITRUM, ID), HASH, "not stored under the chain id");
+        assertEq(adapter.getHash(ARBITRUM_CCTP_DOMAIN, ID), bytes32(0), "stored under the domain");
+        assertEq(storyTransmitter.usedNonces(NONCE), 1);
         _assertSource(ARBITRUM_CCTP_DOMAIN, ARBITRUM, address(cctpReporter), 2000);
         _assertSource(OPTIMISM_CCTP_DOMAIN, OPTIMISM, opReporter, 1000);
     }
