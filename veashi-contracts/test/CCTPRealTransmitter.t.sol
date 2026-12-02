@@ -145,7 +145,7 @@ contract VACCTPRealTransmitterTest is Test {
         _roundTrip(arb, arc, keccak256("route B nonce"));
     }
 
-    /// TA7, RA10.3, RA11: the Arbitrum Sepolia reporter asks for 1000 while the Arc adapter requires 2000. Attested
+    /// The Arbitrum Sepolia reporter asks for 1000 while the Arc adapter requires 2000. Attested
     /// at 1000, Circle's real `receiveMessage` routes it to the unfinalized handler and returns the adapter's own
     /// `FinalityTooLow(1000, 2000)`; its nonce write is rolled back. The same message and nonce re-attested at 2000
     /// is then accepted, and a replay is refused by Circle.
