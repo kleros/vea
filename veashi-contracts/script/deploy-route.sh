@@ -107,7 +107,7 @@ Options:
                                         quiet chain, so that every transaction pays their tip
   --reporter-max-fee-per-gas <wei>      max fee of every broadcast on that side (decimal wei); default: forge's,
   --adapter-max-fee-per-gas <wei>       2 x base fee + its tip estimate. Each transaction needs gas limit x max
-                                        fee up front; forge refuses a tip above the max fee
+                                        fee up front; a tip given above a max fee set here is refused before any step
   --no-verify                           skip forge verify-contract (always off on 31337/1337)
 REPORTER_CHAIN_ID and ADAPTER_CHAIN_ID come from the shell or .env and must match the RPCs.
 Never pass a key, password or mnemonic as an argument: --private-key, --password, --mnemonic and -i are refused.
@@ -286,12 +286,33 @@ for v in "$REPORTER_GAS_MULT" "$ADAPTER_GAS_MULT"; do
   fi
 done
 # A tip or a max fee is decimal wei (no unit, no hex, at most 30 digits). The value is never printed: a secret typed in
-# the wrong place would be.
+# the wrong place would be. The digits are spelled out: in some UTF-8 locales [0-9] also matches non-ASCII digits.
 for pair in "--reporter-priority-gas-price:$REPORTER_PRIORITY_FEE" "--adapter-priority-gas-price:$ADAPTER_PRIORITY_FEE" \
   "--reporter-max-fee-per-gas:$REPORTER_MAX_FEE" "--adapter-max-fee-per-gas:$ADAPTER_MAX_FEE"; do
   v="${pair#*:}"
-  if [[ -n "$v" && ! "$v" =~ ^(0|[1-9][0-9]{0,29})$ ]]; then
+  if [[ -n "$v" && ! "$v" =~ ^(0|[123456789][0123456789]{0,29})$ ]]; then
     echo "❌ ${pair%%:*} must be a decimal wei amount: digits only, no unit or 0x (value not shown)"
+    exit 1
+  fi
+done
+# Where forge sends EIP-1559 transactions it refuses a tip above the max fee, but only when that side's first step
+# broadcasts, after the other side may have deployed and recorded contracts: a side given both is compared here,
+# before anything runs, on every chain. A bash integer holds 18 digits, so both are padded to 30 and compared in
+# 15-digit halves (10#: a leading 0 is not octal).
+_wei_above() {
+  local a="000000000000000000000000000000$1" b="000000000000000000000000000000$2"
+  a="${a: -30}" b="${b: -30}"
+  ((10#${a:0:15} > 10#${b:0:15} || (10#${a:0:15} == 10#${b:0:15} && 10#${a:15} > 10#${b:15})))
+}
+for side in reporter adapter; do
+  if [[ "$side" == reporter ]]; then
+    tip="$REPORTER_PRIORITY_FEE" max_fee="$REPORTER_MAX_FEE"
+  else
+    tip="$ADAPTER_PRIORITY_FEE" max_fee="$ADAPTER_MAX_FEE"
+  fi
+  if [[ -n "$tip" && -n "$max_fee" ]] && _wei_above "$tip" "$max_fee"; then
+    echo "❌ --$side-priority-gas-price $tip is above --$side-max-fee-per-gas $max_fee: where forge sends EIP-1559"
+    echo "   transactions it refuses such a pair, and only when that side's first step broadcasts. Nothing was run"
     exit 1
   fi
 done
