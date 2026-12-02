@@ -819,6 +819,15 @@ _run_count() {
   if [[ "$n" =~ ^[0-9]+$ ]]; then printf '%s' "$n"; else printf 0; fi
 }
 
+# A jq function: a run-latest.json transaction's nonce in decimal, as cast nonce prints it (forge writes it in hex),
+# or "?" when it cannot be read. It uses no regex: some jq builds have none.
+_JQ_NONCE='def nonce: (.transaction.nonce? // null)
+  | if type == "number" then .
+    elif type == "string" and startswith("0x") and length > 2
+      and (.[2:] | ascii_downcase | explode | all(.[]; (. >= 48 and . <= 57) or (. >= 97 and . <= 102)))
+    then .[2:] | ascii_downcase | explode | reduce .[] as $c (0; . * 16 + $c - (if $c >= 97 then 87 else 48 end))
+    else "?" end;'
+
 # The deployer's nonce on a side ("latest" or "pending"), empty when unknown (no DEPLOYER_ADDRESS in raw mode, or the
 # RPC failed). Only read, never needed: a failed read never stops a step.
 _deployer_nonce() {
@@ -921,18 +930,29 @@ _step_failed() {
     fi
     if ((sent > mined)); then
       # forge 1.8.1 records no receipt for a transaction that was mined and reverted: it is listed here too.
-      echo "   Sent without a receipt in the run file (still pending, dropped, or mined, whether it succeeded or reverted):"
-      jq -r '[.receipts[]?.transactionHash] as $m | .transactions[]
+      echo "   Sent without a receipt in the run file (not mined yet, or mined, whether it succeeded or reverted):"
+      jq -r "$_JQ_NONCE"'[.receipts[]?.transactionHash] as $m | .transactions[]
         | select(.hash != null) | select(.hash as $h | $m | index($h) | not)
-        | "     sent \(.hash) \(.transactionType) " + (if .transactionType == "CALL"
+        | "     sent \(.hash) nonce \(nonce) \(.transactionType) " + (if .transactionType == "CALL"
             then (if (.transaction.input // .transaction.data // "0x") == "0x"
               then "value transfer \(.transaction.value // "?") wei (hex)"
               else (.function // "call \((.transaction.input // .transaction.data // "")[0:10])") end)
               + " to \(.contractAddress // "-")"
             else "\(.contractAddress // "-")" end)' "$STEP_RUN_FILE" 2>/dev/null || true
-      echo "   Before rerunning this step, check each with cast tx <hash> blockNumber --rpc-url <the $side chain RPC>:"
-      echo "   empty means still pending, 'not found' means dropped, a block number means mined: then"
-      echo "   cast receipt <hash> status --rpc-url <the $side chain RPC> prints true if it succeeded, false if it reverted."
+      echo "   Before rerunning this step, check each with cast tx <hash> blockNumber --rpc-url <the $side chain RPC>."
+      echo "   A block number means mined: then cast receipt <hash> status --rpc-url <the $side chain RPC> prints true"
+      echo "   if it succeeded, false if it reverted. Empty (pending) or 'not found' (this node does not know it; another"
+      echo "   node may) is UNKNOWN: it can still be mined, and sending it again at a new nonce could run it twice."
+      echo "   Its nonce N is settled once the deployer's nonce is above N: it was mined, or another transaction took N."
+      echo "   Read the nonce with cast nonce --block latest ${DEPLOYER:-<deployer>} --rpc-url <the $side chain RPC>"
+      echo "   (--block finalized on a chain that reorgs). If it stays UNKNOWN (no node mines it, or its fee is too low),"
+      echo "   settle N yourself: send a transaction at --nonce N with a higher fee than the original and a max fee above"
+      echo "   the current base fee (cast base-fee). A node that knows the original prints its fees: cast tx <hash>"
+      echo "   maxFeePerGas and maxPriorityFeePerGas (in hex), or gasPrice for a legacy one. A node that still holds the"
+      echo "   original refuses an equal or lower fee. Use the call's cast send line below, if listed, with --gas-price"
+      echo "   (max fee) and --priority-gas-price (tip) added; while this node holds the original, add its --gas-limit"
+      echo "   too (cast tx <hash> gas). Or send a 0-value transfer (signer flags as in README, Signing):"
+      echo "   cast send ${DEPLOYER:-<deployer>} --value 0 --nonce N --gas-price <wei> --priority-gas-price <wei> --rpc-url <the $side chain RPC>"
     fi
     key="$(_cctp_step_key "$target")"
     mined_create=""
@@ -955,14 +975,20 @@ _step_failed() {
         echo "     2. record it: this step created $ROUTE_FILE and the restore removed it, so create it again:"
         echo "        jq -n '$form' > $ROUTE_FILE"
       fi
-      echo "     3. once the pending transactions above are settled (mined or dropped), send as the deployer only the calls"
-      echo "        of this step that did not succeed (signer flags as in README, Signing; never this step's forge command)."
-      echo "        A call sent as <hash> succeeded only if cast receipt <hash> status --rpc-url <the $side chain RPC>"
-      echo "        prints true: skip it then. Send it if it was dropped, or if it reverted (false) once the cause is fixed:"
-      jq -r '[.receipts[]? | select(.status == "0x1" or .status == 1) | .transactionHash] as $m | .transactions[]
+      echo "     3. send as the deployer only the calls of this step that did not take effect (signer flags as in README,"
+      echo "        Signing; never this step's forge command). Skip a call sent as <hash> if cast tx shows a block number"
+      echo "        for it and cast receipt <hash> status --rpc-url <the $side chain RPC> prints true. A line with --nonce N"
+      echo "        reuses the nonce of that send, so only one of the two can be mined. The node refuses it as underpriced"
+      echo "        while it holds the original and the fee is not higher, and with nonce too low once N is settled; without"
+      echo "        --gas-limit, cast refuses it when the call would revert (gas estimation fails). Once N is settled, send"
+      echo "        it without --nonce only if it reverted (false; fix the cause first) or the pair check (4) reports its"
+      echo "        value missing. Send a (never sent) line only once the nonce of every sent transaction above is settled:"
+      echo "        cast takes the latest nonce, so a line without --nonce sent while one is pending takes that one's nonce:"
+      jq -r "$_JQ_NONCE"'[.receipts[]? | select(.status == "0x1" or .status == 1) | .transactionHash] as $m | .transactions[]
         | select(.transactionType == "CALL") | select(.hash == null or (.hash as $h | $m | index($h) | not))
-        | "          cast send \(.contractAddress // .transaction.to) \"\(.function // "?")\" \((.arguments // []) | join(" ")) --rpc-url <RPC>"
-          + (if .hash == null then "   (never sent)" else "   (sent as \(.hash): skip it only if its status is true)" end)' \
+        | "          cast send \(.contractAddress // .transaction.to) \"\(.function // "?")\" \((.arguments // []) | join(" "))"
+          + (if .hash == null then " --rpc-url <RPC>   (never sent)"
+            else " --nonce \(nonce | if . == "?" then "<its nonce>" else . end) --rpc-url <RPC>   (sent as \(.hash))" end)' \
         "$STEP_RUN_FILE" 2>/dev/null || true
       if [[ "$key" == cctpReporter ]]; then
         echo "     4. run the CCTP adapter step (README, per-step commands), then check the pair: $(_check_cctp_cmd)"
@@ -970,13 +996,25 @@ _step_failed() {
         echo "     4. check the pair: $(_check_cctp_cmd)"
       fi
     elif [[ -n "$key" ]] && ((created > 0)); then
-      echo "   The $key CREATE was sent but has no successful receipt yet: settle it as above first. Once it is mined"
-      echo "   with status true, adopt it (README, Recovery) instead of deploying a second one. If it reverted (false), it"
-      echo "   deployed nothing: rerun this step once the cause is fixed (often a gas multiplier set too low)."
+      echo "   The $key CREATE was sent but has no successful receipt yet. Once its nonce is settled (above), look for"
+      echo "   code at its address (listed above) with cast code. No code means it deployed nothing (it reverted, or"
+      echo "   another transaction took its nonce): rerun this step once the cause is fixed (often a gas multiplier set"
+      echo "   too low). Code means it was mined: adopt it (README, Recovery) instead of deploying a second one, then"
+      if [[ "$key" == cctpReporter ]]; then
+        echo "   run the CCTP adapter step (README, per-step commands): the pair check needs both contracts recorded."
+        echo "   Then send the calls the pair check reports missing: $(_check_cctp_cmd)"
+      else
+        echo "   send the calls the pair check reports missing: $(_check_cctp_cmd)"
+      fi
     elif ((created > 0)); then
-      echo "   A contract mined here is not in the route file. Finish the remaining steps with forge script (README)."
+      if ((sent > mined)); then
+        echo "   A contract this step sent is not in the route file. Once each transaction without a receipt is settled"
+        echo "   (above), finish the remaining steps with forge script (README)."
+      else
+        echo "   A contract mined here is not in the route file. Finish the remaining steps with forge script (README)."
+      fi
     else
-      echo "   This step deploys no contract: once its pending transactions are settled, rerun it."
+      echo "   This step deploys no contract: once each of its transactions without a receipt is settled (above), rerun it."
     fi
     if ((created > 0)); then
       echo "   Do not add --resume as forge suggests: it re-runs the script at a later nonce and records wrong addresses in $ROUTE_FILE (README, Recovery)."
