@@ -908,26 +908,28 @@ _step_failed() {
       echo "   neither shows a transaction of this step; else finish from what was mined (README, Recovery)."
     fi
   else
-    echo "   $sent of $total transactions were sent and $mined mined; restoring the route file does not undo them."
+    echo "   $sent of $total transactions were sent; the run file has a receipt for $mined of them; restoring the route file does not undo them."
     if ((mined > 0)); then
-      echo "   $STEP_RUN_FILE: .receipts lists the mined transactions (a .transactions entry with hash null was never sent):"
+      echo "   $STEP_RUN_FILE: .receipts lists the receipts forge recorded (a .transactions entry with hash null was never sent):"
       jq -r '.receipts[]? | "     \(.status) \(.transactionHash) " + (if .contractAddress
           then "created \(.contractAddress)" else "to \(.to // "-")" end)' "$STEP_RUN_FILE" 2>/dev/null || true
     else
-      echo "   None mined yet ($STEP_RUN_FILE)."
+      echo "   No receipt recorded yet ($STEP_RUN_FILE)."
     fi
     if ((sent > mined)); then
-      echo "   Sent without a receipt yet; these can still be mined:"
+      # forge 1.8.1 records no receipt for a transaction that was mined and reverted: it is listed here too.
+      echo "   Sent without a receipt in the run file (still pending, dropped, or mined, whether it succeeded or reverted):"
       jq -r '[.receipts[]?.transactionHash] as $m | .transactions[]
         | select(.hash != null) | select(.hash as $h | $m | index($h) | not)
-        | "     pending \(.hash) \(.transactionType) " + (if .transactionType == "CALL"
+        | "     sent \(.hash) \(.transactionType) " + (if .transactionType == "CALL"
             then (if (.transaction.input // .transaction.data // "0x") == "0x"
               then "value transfer \(.transaction.value // "?") wei (hex)"
               else (.function // "call \((.transaction.input // .transaction.data // "")[0:10])") end)
               + " to \(.contractAddress // "-")"
             else "\(.contractAddress // "-")" end)' "$STEP_RUN_FILE" 2>/dev/null || true
       echo "   Before rerunning this step, check each with cast tx <hash> blockNumber --rpc-url <the $side chain RPC>:"
-      echo "   empty means still pending, a block number means mined, 'not found' means dropped."
+      echo "   empty means still pending, 'not found' means dropped, a block number means mined: then"
+      echo "   cast receipt <hash> status --rpc-url <the $side chain RPC> prints true if it succeeded, false if it reverted."
     fi
     key="$(_cctp_step_key "$target")"
     mined_create=""
@@ -951,11 +953,13 @@ _step_failed() {
         echo "        jq -n '$form' > $ROUTE_FILE"
       fi
       echo "     3. once the pending transactions above are settled (mined or dropped), send as the deployer only the calls"
-      echo "        of this step that were not mined (signer flags as in README, Signing; never this step's forge command):"
+      echo "        of this step that did not succeed (signer flags as in README, Signing; never this step's forge command)."
+      echo "        A call sent as <hash> succeeded only if cast receipt <hash> status --rpc-url <the $side chain RPC>"
+      echo "        prints true: skip it then. Send it if it was dropped, or if it reverted (false) once the cause is fixed:"
       jq -r '[.receipts[]? | select(.status == "0x1" or .status == 1) | .transactionHash] as $m | .transactions[]
         | select(.transactionType == "CALL") | select(.hash == null or (.hash as $h | $m | index($h) | not))
         | "          cast send \(.contractAddress // .transaction.to) \"\(.function // "?")\" \((.arguments // []) | join(" ")) --rpc-url <RPC>"
-          + (if .hash == null then "   (never sent)" else "   (sent as \(.hash): only if it was dropped)" end)' \
+          + (if .hash == null then "   (never sent)" else "   (sent as \(.hash): skip it only if its status is true)" end)' \
         "$STEP_RUN_FILE" 2>/dev/null || true
       if [[ "$key" == cctpReporter ]]; then
         echo "     4. run the CCTP adapter step (README, per-step commands), then check the pair: $(_check_cctp_cmd)"
