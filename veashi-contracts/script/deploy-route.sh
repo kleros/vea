@@ -970,8 +970,9 @@ _step_failed() {
         echo "     4. check the pair: $(_check_cctp_cmd)"
       fi
     elif [[ -n "$key" ]] && ((created > 0)); then
-      echo "   The $key CREATE was sent but has no successful receipt yet: settle it as above first. Once mined, adopt it"
-      echo "   (README, Recovery) instead of deploying a second one."
+      echo "   The $key CREATE was sent but has no successful receipt yet: settle it as above first. Once it is mined"
+      echo "   with status true, adopt it (README, Recovery) instead of deploying a second one. If it reverted (false), it"
+      echo "   deployed nothing: rerun this step once the cause is fixed (often a gas multiplier set too low)."
     elif ((created > 0)); then
       echo "   A contract mined here is not in the route file. Finish the remaining steps with forge script (README)."
     else
