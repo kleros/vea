@@ -284,6 +284,23 @@ contract VACCTPRealTransmitterTest is Test {
         );
         inputs.reporterInputs();
         inputs.adapterInputs();
+
+        // The boundary on the sending side: a cap one byte below the body is refused, a cap equal to it is enough.
+        vm.prank(makeAddr("owner"));
+        IMessageTransmitterV2Admin(ARBITRUM_SEPOLIA_TRANSMITTER).setMaxMessageBodySize(191);
+        vm.expectRevert(
+            bytes(
+                string.concat(
+                    "CCTP_REPORTER_TRANSMITTER ",
+                    vm.toString(ARBITRUM_SEPOLIA_TRANSMITTER),
+                    " takes message bodies up to 191 bytes; the reporter sends 192 for one message"
+                )
+            )
+        );
+        inputs.reporterInputs();
+        vm.prank(makeAddr("owner"));
+        IMessageTransmitterV2Admin(ARBITRUM_SEPOLIA_TRANSMITTER).setMaxMessageBodySize(192);
+        inputs.reporterInputs();
     }
 
     // ---------- helpers ----------
