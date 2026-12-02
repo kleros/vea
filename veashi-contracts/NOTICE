@@ -1,0 +1,17 @@
+The files below are derived from Circle's evm-cctp-contracts
+(https://github.com/circlefin/evm-cctp-contracts) at commit a92a2b4e7e6ef99bf0b05dca71780f5ec190e729
+and are licensed under the Apache License, Version 2.0. A copy of the License is in LICENSE-APACHE.
+
+- src/adapters/cctp/interfaces/IMessageHandlerV2.sol
+- src/adapters/cctp/interfaces/IMessageTransmitterV2.sol
+- test/utils/CCTPMessageTransmitterV2Code.sol (the compiled runtime code of MessageTransmitterV2)
+
+The Circle sources they are derived from carry one of these two copyright lines:
+
+Copyright 2024 Circle Internet Group, Inc. All rights reserved.
+Copyright (c) 2022, Circle Internet Financial Limited.
+
+The NOTICES file of that repository at that commit reads as follows. The paths in it are paths in that
+repository.
+
+This repository includes files inspired by https://github.com/nomad-xyz/monorepo, including but not limited to src/messages/Message.sol, src/messages/BurnMessage.sol, src/interfaces/IMessageHandler.sol, src/TokenMessenger.sol, and src/MessageTransmitter.sol.
