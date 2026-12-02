@@ -145,11 +145,14 @@ contract VACCTPRealTransmitterTest is Test {
         _roundTrip(arb, arc, keccak256("route B nonce"));
     }
 
-    /// TA7, RA10.3, RA11: attested at 1000 into a 2000 source, Circle's real `receiveMessage` routes it to the
-    /// unfinalized handler and returns the adapter's own `FinalityTooLow(1000, 2000)`; its nonce write is rolled
-    /// back. The same nonce re-attested at 2000 is then accepted, and a replay is refused by Circle.
+    /// TA7, RA10.3, RA11: the Arbitrum Sepolia reporter asks for 1000 while the Arc adapter requires 2000. Attested
+    /// at 1000, Circle's real `receiveMessage` routes it to the unfinalized handler and returns the adapter's own
+    /// `FinalityTooLow(1000, 2000)`; its nonce write is rolled back. The same message and nonce re-attested at 2000
+    /// is then accepted, and a replay is refused by Circle.
     function test_FinalityRefusalKeepsTheNonceForTheReattestation() public {
-        (bytes memory sent, Message memory message, bytes32 messageHash, uint256 messageId) = _send(arb, arc);
+        vm.prank(governor);
+        arb.reporter.setMinFinalityThreshold(1000);
+        (bytes memory sent, Message memory message, bytes32 messageHash, uint256 messageId) = _send(arb, arc, 1000);
         bytes32 nonce = keccak256("re-attested nonce");
 
         bytes memory early = CCTPMessageV2.fill(sent, nonce, 1000);
@@ -314,10 +317,20 @@ contract VACCTPRealTransmitterTest is Test {
         _execute(to, from, message, messageId);
     }
 
-    /// @dev Dispatches "ping" from `from` to `to` through the gateway and Yaho, and checks the real MessageSent.
+    /// @dev `_send` from a reporter that asks for 2000, as `_deploy` sets it.
     function _send(
         Side memory from,
         Side memory to
+    ) internal returns (bytes memory sent, Message memory message, bytes32 messageHash, uint256 messageId) {
+        return _send(from, to, 2000);
+    }
+
+    /// @dev Dispatches "ping" from `from` to `to` through the gateway and Yaho, and checks the real MessageSent, which
+    /// asks for `minFinalityThreshold`.
+    function _send(
+        Side memory from,
+        Side memory to,
+        uint32 minFinalityThreshold
     ) internal returns (bytes memory sent, Message memory message, bytes32 messageHash, uint256 messageId) {
         vm.chainId(from.chainId);
         IHashiReporter[] memory r = new IHashiReporter[](1);
@@ -351,7 +364,7 @@ contract VACCTPRealTransmitterTest is Test {
         assertEq(h.sender, bytes32(uint256(uint160(address(from.reporter)))));
         assertEq(h.recipient, bytes32(uint256(uint160(address(to.adapter)))));
         assertEq(h.destinationCaller, bytes32(0));
-        assertEq(h.minFinalityThreshold, 2000);
+        assertEq(h.minFinalityThreshold, minFinalityThreshold);
         assertEq(h.finalityThresholdExecuted, 0);
         uint256[] memory ids = new uint256[](1);
         bytes32[] memory hashes = new bytes32[](1);
