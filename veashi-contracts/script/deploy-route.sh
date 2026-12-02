@@ -297,21 +297,24 @@ for pair in "--reporter-priority-gas-price:$REPORTER_PRIORITY_FEE" "--adapter-pr
 done
 # Where forge sends EIP-1559 transactions it refuses a tip above the max fee, but only when that side's first step
 # broadcasts, after the other side may have deployed and recorded contracts: a side given both is compared here,
-# before anything runs, on every chain. A bash integer holds 18 digits, so both are padded to 30 and compared in
-# 15-digit halves (10#: a leading 0 is not octal).
+# before anything runs, on every chain, for each side the mode broadcasts on (--check-cctp broadcasts on neither,
+# --set-dispatcher on the reporter chain only). A bash integer holds 18 digits, so both are padded to 30 and compared
+# in 15-digit halves (10#: a leading 0 is not octal).
 _wei_above() {
   local a="000000000000000000000000000000$1" b="000000000000000000000000000000$2"
   a="${a: -30}" b="${b: -30}"
   ((10#${a:0:15} > 10#${b:0:15} || (10#${a:0:15} == 10#${b:0:15} && 10#${a:15} > 10#${b:15})))
 }
 for side in reporter adapter; do
+  $MODE_CHECK_CCTP && continue
+  [[ "$side" == adapter ]] && $MODE_SET_DISPATCHER && continue
   if [[ "$side" == reporter ]]; then
     tip="$REPORTER_PRIORITY_FEE" max_fee="$REPORTER_MAX_FEE"
   else
     tip="$ADAPTER_PRIORITY_FEE" max_fee="$ADAPTER_MAX_FEE"
   fi
   if [[ -n "$tip" && -n "$max_fee" ]] && _wei_above "$tip" "$max_fee"; then
-    echo "❌ --$side-priority-gas-price $tip is above --$side-max-fee-per-gas $max_fee: where forge sends EIP-1559"
+    echo "❌ --$side-priority-gas-price is above --$side-max-fee-per-gas (values not shown): where forge sends EIP-1559"
     echo "   transactions it refuses such a pair, and only when that side's first step broadcasts. Nothing was run"
     exit 1
   fi
