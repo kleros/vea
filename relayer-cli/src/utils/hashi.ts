@@ -17,6 +17,7 @@ import { FallbackRpcProvider } from "./fallbackProvider";
 import { ExecutionError, MissingEnvironmentVariable } from "./errors";
 import { classifyPreflightError, PreflightFailure } from "./hashiHelpers/revertClass";
 import { classifyCallFailure, isMessageSpecific } from "./revertClassifier";
+import { withChainLock } from "./chainLock";
 
 const sleep = (ms: number) => new Promise((res) => setTimeout(res, ms));
 const MAX_BATCH_SIZE = 10;
@@ -350,11 +351,21 @@ function classifySendFailure(error: unknown): SendFailure | null {
 type SendOutcome = { error: unknown; broadcast: boolean } | null;
 
 /**
- * Send the messages in one transaction and wait for it to be mined.
+ * Send the messages in one transaction and wait for it to be mined. Every route signs with the one key, so the send
+ * waits until no other route has a transaction going out on the same chain (ethers reads the pending nonce per send).
  * @returns null once mined, else the error and whether it came after the broadcast (the confirmation) or before it
  *   (gas estimation or the broadcast itself)
  */
-async function submitYaruMessages(
+function submitYaruMessages(
+  yaru: YaruExecutor,
+  messages: YaruMessage[],
+  targetChainId: number,
+  emitter: EventEmitter
+): Promise<SendOutcome> {
+  return withChainLock(targetChainId, () => sendAndConfirm(yaru, messages, emitter));
+}
+
+async function sendAndConfirm(
   yaru: YaruExecutor,
   messages: YaruMessage[],
   emitter: EventEmitter
@@ -417,7 +428,7 @@ async function sendYaruBatch(
     return failure === MINED_REVERT || failure === PreflightFailure.ALREADY_EXECUTED ? [] : [message.nonce];
   };
 
-  const failed = await submitYaruMessages(yaru, messages, emitter);
+  const failed = await submitYaruMessages(yaru, messages, targetChainId, emitter);
   if (failed === null) return [];
   if (messages.length === 1) return settleSingle(messages[0], failed.error);
   // Once broadcast, only a mined revert is resent message by message; a pending batch plus its singles would pay twice
@@ -429,7 +440,7 @@ async function sendYaruBatch(
 
   const kept: bigint[] = [];
   for (const message of messages) {
-    const single = await submitYaruMessages(yaru, [message], emitter);
+    const single = await submitYaruMessages(yaru, [message], targetChainId, emitter);
     if (single !== null) kept.push(...settleSingle(message, single.error));
   }
   return kept;
@@ -576,7 +587,8 @@ function chunkBounds(fromBlock: number, finalizedHead: number, chunkSize: number
  * @param chunkSize The number of blocks to fetch in each chunk (default: 10,000)
  * @param cooldownMs The cooldown time in milliseconds between chunk fetches (default: 1000ms)
  * @param provider The source chain provider (injected for testing)
- * @returns The route's messages and the last block actually scanned (fromBlock when nothing was scanned)
+ * @returns The route's messages and the last block actually scanned (fromBlock when nothing was scanned). A getLogs
+ *   failure after the first chunk ends the scan at the chunks already scanned; one on the first chunk is thrown.
  */
 async function getAllMessageDispatchedLogs(
   chainId: number,
@@ -602,8 +614,17 @@ async function getAllMessageDispatchedLogs(
     if (i > 0 && cooldownMs > 0) {
       await sleep(cooldownMs);
     }
-    const logs = await provider.getLogs({ address: yahoAddress, fromBlock: start, toBlock: end, topics: [topic0] });
-    all.push(...(await decodeRouteLogs(logs, yahoAddress, targetChainId, provider)));
+    let records: HashiMessageExecutionVars[];
+    try {
+      const logs = await provider.getLogs({ address: yahoAddress, fromBlock: start, toBlock: end, topics: [topic0] });
+      records = await decodeRouteLogs(logs, yahoAddress, targetChainId, provider);
+    } catch (error) {
+      // A failed first chunk fails the route; a later one keeps the chunks already scanned, and the next cycle resumes
+      if (i === 0) throw error;
+      emitter.emit(BotEvents.INDEXING_STOPPED, chainId, targetChainId, scannedTo, error);
+      break;
+    }
+    all.push(...records);
     scannedTo = end;
   }
 

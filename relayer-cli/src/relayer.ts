@@ -27,7 +27,8 @@ interface RelayerConfig {
 const HASHI_CYCLE_TIME_MS = 5 * 60 * 1000; // 5 minutes
 
 /**
- * Start the relayer
+ * Start the relayer. Each route runs its own loop, so a route that is slow, stuck or failing never delays another route
+ * or the Vea routes. Only transactions wait for each other: routes sending on the same chain take turns (chainLock).
  * @param config.networkConfigs The network configurations retrieved from the env.
  * @param config.shutdownManager The shutdown manager
  * @param config.emitter The event emitter
@@ -38,31 +39,48 @@ export async function start({ networkConfigs, shutdownManager, emitter }: Relaye
   initializeEmitter(emitter);
   // A process killed without its exit handlers (SIGKILL, OOM) leaves its locks behind; clear them before any route runs
   await removeStaleLocks(emitter);
-  const executeTimes: number[] = networkConfigs.map(() => 0);
   await setupExitHandlers(shutdownManager, emitter);
-  while (!shutdownManager.getIsShuttingDown()) {
-    let executeTime: number = HASHI_CYCLE_TIME_MS + Date.now();
-    await sendHeartbeat("running", HEARTBEAT_URL!);
-    for (let i = 0; i < networkConfigs.length; i++) {
-      if (executeTimes[i] > Date.now()) {
-        continue;
-      }
-      try {
-        executeTimes[i] = await processNetworkConfig(networkConfigs[i], emitter);
-      } catch (e) {
-        // One failing route must not block or kill the others; retry it next cycle
-        const { sourceChainId, targetChainId, network } = networkConfigs[i];
-        emitter.emit(BotEvents.ROUTE_FAILED, sourceChainId, targetChainId, network, e);
-        executeTimes[i] = Date.now() + HASHI_CYCLE_TIME_MS;
-      }
-      executeTime = Math.min(executeTime, executeTimes[i]);
-    }
-    const delayMs = executeTime - Date.now();
-    emitter.emit(BotEvents.WAITING, delayMs);
-    await delay(delayMs);
-  }
+  await Promise.all([
+    sendHeartbeats(shutdownManager, HEARTBEAT_URL!),
+    ...networkConfigs.map((networkConfig) => runRoute(networkConfig, shutdownManager, emitter)),
+  ]);
   await sendHeartbeat("stopped", HEARTBEAT_URL!);
 }
+
+/**
+ * Ping the heartbeat URL every cycle until shutdown.
+ */
+async function sendHeartbeats(shutdownManager: ShutdownManager, heartbeatURL: string) {
+  while (!shutdownManager.getIsShuttingDown()) {
+    await sendHeartbeat("running", heartbeatURL);
+    await delay(HASHI_CYCLE_TIME_MS);
+  }
+}
+
+/**
+ * Run one route until shutdown: process it, then wait until it is due again. A failing route is retried next cycle.
+ * @param networkConfig The route
+ * @param shutdownManager The shutdown manager
+ * @param emitter The event emitter
+ */
+async function runRoute(networkConfig: RelayerNetworkConfig, shutdownManager: ShutdownManager, emitter: EventEmitter) {
+  while (!shutdownManager.getIsShuttingDown()) {
+    let nextRun: number;
+    try {
+      nextRun = await processNetworkConfig(networkConfig, emitter);
+    } catch (e) {
+      const { sourceChainId, targetChainId, network } = networkConfig;
+      emitter.emit(BotEvents.ROUTE_FAILED, sourceChainId, targetChainId, network, e);
+      nextRun = Date.now() + HASHI_CYCLE_TIME_MS;
+    }
+    const delayMs = Math.max(0, nextRun - Date.now());
+    emitter.emit(BotEvents.WAITING, delayMs, routeLabel(networkConfig));
+    await delay(delayMs);
+  }
+}
+
+const routeLabel = ({ sourceChainId, targetChainId, network, isHashi }: RelayerNetworkConfig) =>
+  `${sourceChainId}->${targetChainId} ${isHashi ? "Hashi" : network}`;
 
 /**
  * Process the network configuration
