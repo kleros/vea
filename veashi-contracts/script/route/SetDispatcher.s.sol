@@ -25,20 +25,21 @@ contract SetDispatcher is DispatcherCheck {
         address current;
     }
 
-    string[5] private REPORTER_KEYS = [
+    string[6] private REPORTER_KEYS = [
         "ccipReporter",
         "deBridgeReporter",
         "lzReporter",
         "axelarReporter",
-        "veaReporter"
+        "veaReporter",
+        "cctpReporter"
     ];
 
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        // A DEPLOYER_ADDRESS that is not this key's address reverts here, before any broadcast, not in the closing
+        // A DEPLOYER_ADDRESS that is not DEPLOYER_KEY's address reverts here, before any broadcast, not in the closing
         // check().
-        _checkDeployer();
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
+        // Every mode names the account that signs, also raw mode without DEPLOYER_ADDRESS (no Preflight runs here).
+        console.log("deployer (signs every transaction of this step):", deployer);
         (address target, address yaho) = _dispatcherSetup();
         bool replace = _envFlag("REPLACE_DISPATCHER");
 
@@ -83,7 +84,7 @@ contract SetDispatcher is DispatcherCheck {
         }
 
         if (send) {
-            vm.startBroadcast(pk);
+            _startDeployerBroadcast();
             for (uint256 i = 0; i < entries.length; i++) {
                 DispatcherStatus status = entries[i].status;
                 if (status == DispatcherStatus.TODO || status == DispatcherStatus.REPLACE) {
@@ -111,7 +112,7 @@ contract SetDispatcher is DispatcherCheck {
     /// printed and fails the check; any reporter not pointing at DISPATCHER_ADDRESS reverts. The deployer is
     /// DEPLOYER_ADDRESS when set, so a governor signer needs no key, else the DEPLOYER_KEY address.
     function check() external view {
-        address deployer = _checkDeployer();
+        address deployer = _deployer();
         (address target, address yaho) = _dispatcherSetup();
 
         string memory failed;
