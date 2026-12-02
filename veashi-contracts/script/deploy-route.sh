@@ -1302,19 +1302,24 @@ _cctp_expect() {
   return 1
 }
 
-# A recorded contract or a transmitter key must have code on its chain. Code read empty on every try (a lagging RPC
-# can return none just after a deploy) is a difference with its own fix, not an unread value: no view of that address
-# can ever answer. A read that never answers counts nothing here; the views of that address then count as unread.
+# A recorded contract or a transmitter key must have code on its chain. Code on any try is enough. Code read empty on
+# every try (a lagging RPC can return none just after a deploy) is a difference with its own fix, not an unread value:
+# no view of that address can ever answer. Any other outcome (a try with no answer, none with code) counts in
+# CCTP_UNREAD, so the pair is NOT CHECKED; the views of that address are still read.
 _cctp_code() {
-  local name="$1" side="$2" addr="$3" fix="$4" code empty=false try
+  local name="$1" side="$2" addr="$3" fix="$4" code empty=0 try
   for ((try = 1; try <= CCTP_TRIES; try++)); do
     if code="$(cast code --rpc-url "$(_rpc "$side")" "$addr" 2>/dev/null)" && [[ "$code" =~ ^0x[0-9a-fA-F]*$ ]]; then
       [[ "$code" == 0x ]] || return 0
-      empty=true
+      empty=$((empty + 1))
     fi
     if ((try < CCTP_TRIES)); then sleep 3; fi
   done
-  $empty || return 0
+  if ((empty < CCTP_TRIES)); then
+    echo "❌ CCTP pair check: code of $name $addr on the $side chain: $empty of $CCTP_TRIES reads empty, the others no answer (NOT CHECKED)"
+    CCTP_UNREAD=$((CCTP_UNREAD + 1))
+    return 0
+  fi
   echo "❌ CCTP pair check: $name $addr has no code on the $side chain ($CCTP_TRIES reads)"
   CCTP_FIXES+=("$name $addr has no code on the $side chain: $fix")
   CCTP_NOCODE="$CCTP_NOCODE $side:$(_lower "$addr") "
