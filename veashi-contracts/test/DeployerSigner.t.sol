@@ -78,7 +78,7 @@ contract DeployerSignerTest is Test {
         assertFalse(_hasWallet(other), "address only: no wallet loaded from a key");
 
         // DEPLOYER_KEY only (the raw path, unchanged): the key's address and the raw key branch. In a test both branches
-        // only set the sender, so the sender is checked here, not the signature (the RB9(a) run proves the key signs).
+        // only set the sender, so the sender is checked here, not the signature (a real broadcast shows the key signs).
         // vm.startBroadcast(key) also loads the key as a wallet (vm.getWallets), and vm.startBroadcast(address) does
         // not: this is the first use of the key in the test, so the wallet shows the helper took the key branch.
         _signer(keyHex, "");

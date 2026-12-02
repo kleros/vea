@@ -334,7 +334,7 @@ contract DispatchAccessTest is VeashiTestBase {
         }
     }
 
-    /// [O4]: a gateway switch replaces the dispatcher at once; the old gateway's dispatch reverts (CCIP, and CCTP).
+    /// A gateway switch replaces the dispatcher at once; the old gateway's dispatch reverts (CCIP, and CCTP).
     function test_OldGatewayRevertsAfterSwitch() public {
         GatewayHarness newGateway = new GatewayHarness(address(yaho));
         uint256[2] memory indexes = [uint256(0), 5];

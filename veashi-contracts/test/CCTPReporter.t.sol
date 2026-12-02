@@ -16,7 +16,7 @@ import {IMessageTransmitterV2} from "../src/adapters/cctp/interfaces/IMessageTra
 import {VeashiTestBase} from "./utils/VeashiTestBase.sol";
 import {CCTPMessageV2, MockMessageTransmitterV2, NotATransmitter, ReentrantMessageTransmitter} from "./utils/CCTPMocks.sol";
 
-/// @notice SPEC A3/A4 TA3, TA8: what CCTPReporter hands Circle, its target map, its finality and its roles.
+/// @notice What CCTPReporter hands Circle, its target map, its finality and its roles.
 contract VACCTPReporterTest is VeashiTestBase {
     uint256 internal constant ETHEREUM = 1;
     uint256 internal constant OPTIMISM = 10;
@@ -24,9 +24,9 @@ contract VACCTPReporterTest is VeashiTestBase {
 
     address internal receiver = makeAddr("receiver");
 
-    // ---------- RA5, TA3: the message Circle receives ----------
+    // ---------- the message Circle receives ----------
 
-    /// TA3/RA5: every header field and the body of the MessageSent bytes, and the exact `sendMessage` call (its two
+    /// Every header field and the body of the MessageSent bytes, and the exact `sendMessage` call (its two
     /// uint32 arguments are easy to swap and Circle accepts the swapped call). Then 1000 after setMinFinalityThreshold.
     function test_DispatchSendsTheExactCircleMessage() public {
         (bytes memory message, bytes memory body) = _dispatchAndCapture(STORY, STORY_CCTP_DOMAIN, 2000, "m");
@@ -43,7 +43,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertEq(cctpTransmitter.sends(), 2);
     }
 
-    /// TA3/RA3/RA4: a chain mapped to domain 0 (Ethereum) is a real target, and every destination carries the
+    /// A chain mapped to domain 0 (Ethereum) is a real target, and every destination carries the
     /// reporter's one threshold.
     function test_DispatchToDomainZeroAndSharedThreshold() public {
         vm.startPrank(governor);
@@ -68,9 +68,9 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertEq(cctpTransmitter.sends(), 4);
     }
 
-    /// RA5/TA3: an unmapped chain, and a chain unset with `unsetDomainByChainId`, revert `ChainIdNotSupported` before
+    /// An unmapped chain, and a chain unset with `unsetDomainByChainId`, revert `ChainIdNotSupported` before
     /// any call to the transmitter. The state diff is the check: it records a call even inside the reverted dispatch,
-    /// while the send count TA3 asks for is rolled back by any revert. Positive control: the mapped chain sends.
+    /// while the transmitter's send count is rolled back by any revert. Positive control: the mapped chain sends.
     function test_UnmappedOrUnsetChainRevertsBeforeAnyCall() public {
         (IHashiReporter[] memory r, IHashiAdapter[] memory a) = _one(5);
         vm.startStateDiffRecording();
@@ -102,7 +102,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertEq(cctpTransmitter.sends(), 1, "baseline: the control's send only");
     }
 
-    /// RA12: `_dispatch` makes exactly one external call, `sendMessage`, and writes no storage. The only other call
+    /// `_dispatch` makes exactly one external call, `sendMessage`, and writes no storage. The only other call
     /// of `dispatchMessages` is the inherited `isDispatching` check.
     function test_DispatchMakesOneCallAndWritesNoStorage() public {
         (IHashiReporter[] memory r, IHashiAdapter[] memory a) = _one(5);
@@ -143,7 +143,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertGe(reads, 3, "reporter reads recorded");
     }
 
-    /// RA12, last clause: no governor setter makes an external call (the reporter's only other one is `localDomain()`
+    /// No governor setter makes an external call (the reporter's only other one is `localDomain()`
     /// in its constructor). Only the setter call is recorded.
     function test_SettersMakeNoExternalCall() public {
         bytes[3] memory calls = [
@@ -166,7 +166,7 @@ contract VACCTPReporterTest is VeashiTestBase {
 
     // ---------- constructor ----------
 
-    /// RA1/RA2: the constructor reads the local domain and emits the threshold.
+    /// The constructor reads the local domain and emits the threshold.
     function test_ConstructorReadsLocalDomainAndEmitsThreshold() public {
         assertEq(cctpReporter.PROVIDER(), "cctp");
         assertEq(address(cctpReporter.MESSAGE_TRANSMITTER()), address(cctpTransmitter));
@@ -195,7 +195,8 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertEq(reporter.minFinalityThreshold(), 1000);
     }
 
-    /// RA1/RA2/TA3: through an external helper (Roles.t.sol:121). Positive controls: 1000 and 2000 deploy.
+    /// Constructor refusals, through an external helper as in Roles.t.sol's test_ConstructorRejectsZeroGovernor.
+    /// Positive controls: 1000 and 2000 deploy.
     function test_ConstructorRefusals() public {
         uint32[6] memory bad = [uint32(0), 999, 1001, 1999, 2001, type(uint32).max];
         for (uint256 i = 0; i < bad.length; i++) {
@@ -217,7 +218,7 @@ contract VACCTPReporterTest is VeashiTestBase {
             )
         );
         this.deployReporter(stub, 2000, governor);
-        // Code with no fallback at all reverts without data (RA1); alone, this line would pass on any empty revert.
+        // Code with no fallback at all reverts without data; alone, this line would pass on any empty revert.
         vm.expectRevert(bytes(""));
         this.deployReporter(address(gateway), 2000, governor);
         vm.expectRevert(Governed.ZeroGovernor.selector);
@@ -233,7 +234,7 @@ contract VACCTPReporterTest is VeashiTestBase {
 
     // ---------- setters ----------
 
-    /// RA3/TA3: chain id 0, the local chain and the local domain are refused; another chain maps to any other domain.
+    /// Chain id 0, the local chain and the local domain are refused; another chain maps to any other domain.
     function test_SetDomainByChainIdRefusals() public {
         vm.startPrank(governor);
         vm.expectRevert(abi.encodeWithSelector(CCTPReporter.InvalidChainId.selector, 0));
@@ -259,7 +260,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         vm.stopPrank();
     }
 
-    /// RA3 (review C-1): `unsetDomainByChainId` refuses chain id 0 and the local chain like the set function, so a
+    /// `unsetDomainByChainId` refuses chain id 0 and the local chain like the set function, so a
     /// slip does not report a removal while the intended route stays mapped. Control: a remote chain is removed.
     function test_UnsetDomainByChainIdRefusals() public {
         vm.startPrank(governor);
@@ -280,7 +281,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertFalse(isSet);
     }
 
-    /// RA2/TA3: only 1000 and 2000.
+    /// `setMinFinalityThreshold` takes only 1000 and 2000.
     function test_SetMinFinalityThresholdRefusals() public {
         uint32[6] memory bad = [uint32(0), 999, 1001, 1999, 2001, type(uint32).max];
         vm.startPrank(governor);
@@ -298,7 +299,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         vm.stopPrank();
     }
 
-    /// TA3: the three setters are governor only; the keeper is refused like a stranger.
+    /// The three setters are governor only; the keeper is refused like a stranger.
     function test_SettersAreGovernorOnly() public {
         _assertGovernorOnly(abi.encodeCall(CCTPReporter.setDomainByChainId, (OPTIMISM, OPTIMISM_CCTP_DOMAIN)));
         (uint32 domain, bool isSet) = cctpReporter.domains(OPTIMISM);
@@ -311,7 +312,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertEq(cctpReporter.minFinalityThreshold(), 1000);
     }
 
-    /// TA3: no fee, so no `receive()`, no withdraw and no quote: native value sent to it reverts.
+    /// No fee, so no `receive()`, no withdraw and no quote: native value sent to it reverts.
     function test_NoReceiveNoWithdrawNoQuote() public {
         // A balance, so a withdraw that refuses an empty reporter cannot pass for no withdraw.
         vm.deal(address(cctpReporter), 1 ether);
@@ -343,7 +344,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertFalse(success, "quoteDispatch exists");
     }
 
-    /// TA1: the mock refuses what Circle's `sendMessage` refuses (MessageTransmitterV2.sol:150-156).
+    /// The mock refuses what Circle's `sendMessage` refuses (MessageTransmitterV2.sol:150-156).
     function test_MockSendRefusals() public {
         bytes32 recipient = _pad(adapters[5]);
         vm.expectRevert(bytes("Domain is local domain"));
@@ -361,10 +362,10 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertEq(cctpTransmitter.usedNonces(bytes32(0)), 1);
     }
 
-    /// A2: every error selector and event topic against its literal A2 signature, with the topic count, the indexed
+    /// Every error selector and event topic against its literal signature, with the topic count, the indexed
     /// values and the data of real logs, so a changed parameter type or `indexed` flag fails here (the other tests
     /// take selectors and topics from the contract itself).
-    function test_ErrorsAndEventsMatchA2() public {
+    function test_ErrorsAndEventsMatchSignatures() public {
         assertEq(CCTPReporter.ChainIdNotSupported.selector, bytes4(keccak256("ChainIdNotSupported(uint256)")));
         assertEq(CCTPReporter.InvalidChainId.selector, bytes4(keccak256("InvalidChainId(uint256)")));
         assertEq(CCTPReporter.InvalidDomain.selector, bytes4(keccak256("InvalidDomain(uint32)")));
@@ -401,9 +402,9 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertEq(logs[2].data, abi.encode(uint32(1000)));
     }
 
-    // ---------- TA8: a transmitter that calls back inside sendMessage ----------
+    // ---------- a transmitter that calls back inside sendMessage ----------
 
-    /// TA8: re-entering the gateway's dispatch from inside `sendMessage` reverts `NestedDispatch`.
+    /// Re-entering the gateway's dispatch from inside `sendMessage` reverts `NestedDispatch`.
     function test_ReentryIntoGatewayRevertsNestedDispatch() public {
         (ReentrantMessageTransmitter transmitter, IHashiReporter[] memory r, IHashiAdapter[] memory a) = _reentrant();
         transmitter.arm(ReentrantMessageTransmitter.Mode.ReenterGateway, address(gateway), address(0));
@@ -412,7 +413,7 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertEq(transmitter.sends(), 1, "baseline: the control's send; a revert rolls any other back");
     }
 
-    /// TA8: calling the reporter's `dispatchMessages` from inside `sendMessage` reverts `NotYaho`.
+    /// Calling the reporter's `dispatchMessages` from inside `sendMessage` reverts `NotYaho`.
     function test_DirectDispatchFromTransmitterRevertsNotYaho() public {
         (ReentrantMessageTransmitter transmitter, IHashiReporter[] memory r, IHashiAdapter[] memory a) = _reentrant();
         transmitter.arm(ReentrantMessageTransmitter.Mode.CallReporter, address(r[0]), address(0));
@@ -421,8 +422,9 @@ contract VACCTPReporterTest is VeashiTestBase {
         assertEq(transmitter.sends(), 1, "baseline: the control's send; a revert rolls any other back");
     }
 
-    /// TA8 (DispatchAccess.t.sol:339-361): the transmitter, as the governor, replaces the dispatcher during
-    /// `sendMessage`; the dispatch reverts `DispatcherReplaced` and the replacement is rolled back.
+    /// As DispatchAccess.t.sol's test_DispatcherReplacedDuringBridgeCallReverts does for CCIP: the transmitter, as
+    /// the governor, replaces the dispatcher during `sendMessage`; the dispatch reverts `DispatcherReplaced` and the
+    /// replacement is rolled back.
     function test_DispatcherReplacedDuringSendReverts() public {
         (ReentrantMessageTransmitter transmitter, IHashiReporter[] memory r, IHashiAdapter[] memory a) = _reentrant();
         CCTPReporter reporter = CCTPReporter(address(r[0]));
@@ -464,7 +466,7 @@ contract VACCTPReporterTest is VeashiTestBase {
     // ---------- helpers ----------
 
     /// @dev Dispatches `data` through the gateway and the real Yaho with the CCTP reporter alone, expects the exact
-    /// `sendMessage` call once and the receipt bytes32(0) (RA5: Circle assigns the nonce off-chain), and returns the
+    /// `sendMessage` call once and the receipt bytes32(0) (Circle assigns the nonce off-chain), and returns the
     /// MessageSent bytes and the body they should carry.
     function _dispatchAndCapture(
         uint256 targetChainId,

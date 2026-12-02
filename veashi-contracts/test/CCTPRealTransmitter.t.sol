@@ -50,9 +50,10 @@ contract CCTPInputsHarness is CCTPInputs {
     }
 }
 
-/// @notice SPEC TA7: the reporter and the adapter against Circle's REAL MessageTransmitterV2 code, without a fork.
+/// @notice The reporter and the adapter against Circle's REAL MessageTransmitterV2 code, without a fork.
 /// The implementations of Arc testnet and Arbitrum Sepolia are etched at their own addresses and initialized with
-/// one test attester; messages are filled and signed the way Circle's attestation service does (cctp-facts §7).
+/// one test attester; as Circle's attestation service does, `CCTPMessageV2.fill` sets each message's nonce and
+/// executed finality, and `_attest` signs keccak256(message) with that attester (Attestable.sol:227-263).
 contract VACCTPRealTransmitterTest is Test {
     uint256 internal constant ARC = 5042002;
     uint256 internal constant ARBITRUM_SEPOLIA = 421614;
@@ -107,7 +108,7 @@ contract VACCTPRealTransmitterTest is Test {
         arc.adapter.setReporterByChain(ARBITRUM_SEPOLIA, ARBITRUM_SEPOLIA_DOMAIN, address(arb.reporter), 2000);
     }
 
-    /// TA7: the etched code is the cited code, and the initialized transmitters read as configured.
+    /// The etched code is the cited code, and the initialized transmitters read as configured.
     function test_EtchedCodeIsCirclesImplementation() public view {
         assertEq(ARC_TRANSMITTER.code.length, 16882);
         assertEq(ARBITRUM_SEPOLIA_TRANSMITTER.code.length, 16882);
@@ -134,15 +135,15 @@ contract VACCTPRealTransmitterTest is Test {
         assertEq(arb.adapter.LOCAL_DOMAIN(), ARBITRUM_SEPOLIA_DOMAIN);
     }
 
-    /// TA7, route A (disputes): Arc reporter -> real `sendMessage` -> fill and sign -> real `receiveMessage` on
+    /// Arc reporter -> real `sendMessage` -> fill and sign -> real `receiveMessage` on
     /// Arbitrum Sepolia -> adapter -> Yaru -> receiver.
     function test_ArcToArbitrumSepolia() public {
-        _roundTrip(arc, arb, keccak256("route A nonce"));
+        _roundTrip(arc, arb, keccak256("arc to arbitrum sepolia nonce"));
     }
 
-    /// TA7, route B (rulings): Arbitrum Sepolia reporter -> real `sendMessage` -> real `receiveMessage` on Arc.
+    /// Arbitrum Sepolia reporter -> real `sendMessage` -> real `receiveMessage` on Arc.
     function test_ArbitrumSepoliaToArc() public {
-        _roundTrip(arb, arc, keccak256("route B nonce"));
+        _roundTrip(arb, arc, keccak256("arbitrum sepolia to arc nonce"));
     }
 
     /// The Arbitrum Sepolia reporter asks for 1000 while the Arc adapter requires 2000. Attested
@@ -173,7 +174,7 @@ contract VACCTPRealTransmitterTest is Test {
         _execute(arc, arb, message, messageId);
     }
 
-    /// TA7, RA10.2: a message attested for another sender (here the reporter's address with a dirty high byte) comes
+    /// A message attested for another sender (here the reporter's address with a dirty high byte) comes
     /// back from Circle's real code with the adapter's own error, nonce unused. Control: the real bytes, same nonce.
     function test_UnauthorizedSenderThroughRealTransmitter() public {
         (bytes memory sent, , bytes32 messageHash, uint256 messageId) = _send(arc, arb);
@@ -189,7 +190,7 @@ contract VACCTPRealTransmitterTest is Test {
         assertEq(arb.adapter.getHash(ARC, messageId), messageHash);
     }
 
-    /// TA7: the mock ignores the attestation; Circle's real code checks it before any handler runs (Attestable.sol
+    /// The mock ignores the attestation; Circle's real code checks it before any handler runs (Attestable.sol
     /// 227-263). A valid message with a wrong attestation (an unknown signer, the attester's signature over other
     /// bytes, none at all) is refused with Circle's own reason. Control: the same message and nonce with the right
     /// attestation is then delivered and stored, which also shows the refusals left the nonce unused.

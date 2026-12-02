@@ -16,7 +16,7 @@ import {VeashiTestBase} from "./utils/VeashiTestBase.sol";
 import {RecordingReceiver} from "./utils/Mocks.sol";
 import {CCTPMessageV2, MockMessageTransmitterV2, FalseMessageHandler, NonceObservingHandler, NotATransmitter} from "./utils/CCTPMocks.sol";
 
-/// @notice SPEC A3/A4 TA2, TA4: CCTPAdapter stores a delivery only from its transmitter, from the full bytes32
+/// @notice CCTPAdapter stores a delivery only from its transmitter, from the full bytes32
 /// reporter of a mapped domain, at or above that source's finality, with a well-formed body, under the EVM chain id.
 /// The adapter lives on Story (domain 40) and takes reports from Arbitrum (chain 42161, domain 3).
 contract VACCTPAdapterTest is VeashiTestBase {
@@ -65,15 +65,15 @@ contract VACCTPAdapterTest is VeashiTestBase {
         adapter.setReporterByChain(ARBITRUM, ARBITRUM_CCTP_DOMAIN, address(cctpReporter), 2000);
     }
 
-    // ---------- TA4: end to end with the real Yaho, Yaru and Hashi ----------
+    // ---------- end to end with the real Yaho, Yaru and Hashi ----------
 
-    /// TA4: gateway -> Yaho -> CCTPReporter -> transmitter (Arbitrum) -> attested bytes -> transmitter (Story) ->
+    /// Gateway -> Yaho -> CCTPReporter -> transmitter (Arbitrum) -> attested bytes -> transmitter (Story) ->
     /// CCTPAdapter -> Yaru.executeMessages -> receiver, threshold 1, one adapter. Stored under 42161, not domain 3.
     function test_EndToEndFinalized() public {
         _endToEnd(2000, 2000);
     }
 
-    /// TA4 at 1000: the reporter and the adapter's source both at 1000, delivered through the unfinalized handler.
+    /// The same at 1000: the reporter and the adapter's source both at 1000, delivered through the unfinalized handler.
     function test_EndToEndConfirmed() public {
         vm.prank(governor);
         adapter.setReporterByChain(ARBITRUM, ARBITRUM_CCTP_DOMAIN, address(cctpReporter), 1000);
@@ -128,9 +128,9 @@ contract VACCTPAdapterTest is VeashiTestBase {
         storyTransmitter.receiveMessage(attested, "");
     }
 
-    // ---------- TA2 negatives: each on the four routes, each with its positive control ----------
+    // ---------- refusals: each on the four routes, each with its positive control ----------
 
-    /// TA2 (a), RA10.1: a caller other than the transmitter (a stranger directly, or another transmitter instance
+    /// A caller other than the transmitter (a stranger directly, or another transmitter instance
     /// delivering the same bytes) reverts `NotMessageTransmitter(caller)`. Control: the same bytes from the transmitter.
     function test_CallerNotTransmitterIsRefused() public {
         MockMessageTransmitterV2 rogue = new MockMessageTransmitterV2(STORY_CCTP_DOMAIN);
@@ -151,7 +151,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// TA2 (b), RA10.2: a wrong sender, and the reporter's address with any of its high 12 bytes set, revert
+    /// A wrong sender, and the reporter's address with any of its high 12 bytes set, revert
     /// `UnauthorizedCCTPReceive(domain, sender)`. Controls: the same bytes once the governor makes that sender the
     /// reporter; for the dirty sender, which no setter can register, the same nonce with the clean sender.
     function test_WrongSenderIsRefused() public {
@@ -182,7 +182,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// TA2 (c), RA10.2: the reporter's own address from an unmapped domain is refused. Control: the same bytes once
+    /// The reporter's own address from an unmapped domain is refused. Control: the same bytes once
     /// that domain is mapped (to its own chain id, where it is stored).
     function test_UnmappedDomainIsRefused() public {
         for (uint8 i = 0; i < 4; i++) {
@@ -197,7 +197,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// TA2 (d), RA10.2: an unset entry never matches a zero sender: a never-mapped domain, and a domain mapped then
+    /// An unset entry never matches a zero sender: a never-mapped domain, and a domain mapped then
     /// unset. Control: a zero sender can never be a reporter (`ZeroReporter`), so the same nonce from the reporter
     /// once the domain is mapped.
     function test_UnsetEntryWithZeroSenderIsRefused() public {
@@ -220,7 +220,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// TA2 (e): domains X (3, Arbitrum, cctpReporter) and Y (2, Optimism, opReporter). X's reporter arriving from
+    /// Domains X (3, Arbitrum, cctpReporter) and Y (2, Optimism, opReporter). X's reporter arriving from
     /// domain Y is refused; Y's own delivery is stored under Y's chain id and not X's. Control: the same bytes once
     /// the governor makes X's reporter Y's reporter, stored under Y's chain id.
     function test_ReporterOfOneDomainIsRefusedFromAnother() public {
@@ -248,7 +248,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// TA2 (e): two sources registered at once and left fixed, X (domain 3, Arbitrum, cctpReporter) and Y (domain
+    /// Two sources registered at once and left fixed, X (domain 3, Arbitrum, cctpReporter) and Y (domain
     /// 2, Optimism, opReporter), Y registered last. On each route X's reporter is refused from Y and Y's reporter from
     /// X; then, with no setter call in between, X from X and Y from Y are each stored under their own chain id only.
     /// Each control reuses the refused delivery's nonce with only the domain corrected.
@@ -284,7 +284,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// TA2 (f), RA10.3, RA11: finality 1000 (or 1999) into a 2000 source reverts `FinalityTooLow`, by either handler
+    /// Finality 1000 (or 1999) into a 2000 source reverts `FinalityTooLow`, by either handler
     /// and through the transmitter; the same nonce is then accepted at 2000 with the policy unchanged, and a replay of
     /// it fails. Separately, the same message at 1000 is accepted once the source is set to 1000.
     function test_FinalityBelowTheSourceIsRefused() public {
@@ -327,7 +327,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         _send(lower, abi.encodeWithSelector(CCTPAdapter.FinalityTooLow.selector, 999, 1000));
     }
 
-    /// TA2 (f): two sources with different thresholds at once, X (Arbitrum) at 2000 and Y (Optimism) at 1000,
+    /// Two sources with different thresholds at once, X (Arbitrum) at 2000 and Y (Optimism) at 1000,
     /// registered in that order and left fixed. At 1000, X is refused `FinalityTooLow(1000, 2000)` on both handlers
     /// and through the transmitter while Y is stored; then X's same nonce is accepted at 2000.
     function test_EachSourceKeepsItsOwnThreshold() public {
@@ -363,7 +363,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         _assertSource(OPTIMISM_CCTP_DOMAIN, OPTIMISM, opReporter, 1000);
     }
 
-    /// TA2 (g), RA8: after `unsetReporterByDomain` the reporter is refused. Control: set again, the same bytes go.
+    /// After `unsetReporterByDomain` the reporter is refused. Control: set again, the same bytes go.
     function test_ReporterIsRefusedAfterUnset() public {
         for (uint8 i = 0; i < 4; i++) {
             uint256 snapshot = vm.snapshotState();
@@ -380,7 +380,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// RA10: the four checks run in this order. With every fault at once (wrong caller, wrong sender, finality one
+    /// The four checks run in this order. With every fault at once (wrong caller, wrong sender, finality one
     /// below the source's, bad body) the caller check answers; removing one fault at a time brings out the sender,
     /// then the finality, then the body. Control: with all four removed, the same nonce is stored.
     function test_ChecksRunInOrder() public {
@@ -407,7 +407,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// TA2 (h), RA10.4: a malformed body, empty arrays, and either array longer than the other revert
+    /// A malformed body, empty arrays, and either array longer than the other revert
     /// `InvalidPayload`. Only the exact layout of `abi.encode(ids, hashes)` is accepted. Control: the same nonce with
     /// a well-formed body.
     function test_MalformedPayloadIsRefused() public {
@@ -425,7 +425,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// RA10.4: two ids and two hashes in one body are stored under the chain id.
+    /// Two ids and two hashes in one body are stored under the chain id.
     function test_TwoMessagesInOneBodyAreStored() public {
         uint256[] memory ids = new uint256[](2);
         bytes32[] memory hashes = new bytes32[](2);
@@ -438,9 +438,9 @@ contract VACCTPAdapterTest is VeashiTestBase {
         assertEq(adapter.getHash(ARBITRUM, ID + 1), keccak256("second"));
     }
 
-    // ---------- TA2 positives ----------
+    // ---------- positive cases ----------
 
-    /// TA2, RA9: a source on domain 0 (Ethereum) is refused until mapped, then works; stored under chain id 1.
+    /// A source on domain 0 (Ethereum) is refused until mapped, then works; stored under chain id 1.
     function test_SourceOnDomainZeroWorksOnceMapped() public {
         address ethReporter = makeAddr("ethReporter");
         for (uint8 i = 0; i < 4; i++) {
@@ -465,7 +465,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    /// TA2, RA10.5: a direct delivery from the transmitter returns true, emits `HashStored` and is stored under the
+    /// A direct delivery from the transmitter returns true, emits `HashStored` and is stored under the
     /// EVM chain id only, never under the CCTP domain.
     function test_DeliveryStoredUnderChainIdNotDomain() public {
         bytes memory body = _body(ID, HASH);
@@ -481,7 +481,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         assertEq(adapter.getHash(STORY_CCTP_DOMAIN, ID), bytes32(0));
     }
 
-    /// RA12: the handlers make no external call (through the transmitter and directly).
+    /// The handlers make no external call (through the transmitter and directly).
     function test_HandlersMakeNoExternalCall() public {
         vm.startStateDiffRecording();
         _send(_default(Route.MockFinalized), "");
@@ -496,7 +496,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         assertEq(adapter.getHash(ARBITRUM, ID + 1), HASH, "control: stored");
     }
 
-    /// RA12, last clause: neither governor setter makes an external call (the adapter's only other one is
+    /// Neither governor setter makes an external call (the adapter's only other one is
     /// `localDomain()` in its constructor). Only the setter call is recorded.
     function test_SettersMakeNoExternalCall() public {
         bytes[2] memory calls = [
@@ -515,9 +515,9 @@ contract VACCTPAdapterTest is VeashiTestBase {
         assertFalse(isSet);
     }
 
-    // ---------- setters (RA7-RA9) ----------
+    // ---------- setters ----------
 
-    /// RA7: every refusal of `setReporterByChain`; nothing is written.
+    /// Every refusal of `setReporterByChain`; nothing is written.
     function test_SetReporterByChainRefusals() public {
         address reporter = makeAddr("reporter");
         vm.startPrank(governor);
@@ -549,7 +549,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         _assertSource(BASE_CCTP_DOMAIN, BASE, reporter, 2000);
     }
 
-    /// RA7: one chain id has at most one domain and one domain at most one chain id, domain 0 included. The error
+    /// One chain id has at most one domain and one domain at most one chain id, domain 0 included. The error
     /// names the EXISTING mapping in the way, the domain's when both conflict. Controls: after the unset, both
     /// registrations go through.
     function test_SourceAlreadySet() public {
@@ -588,7 +588,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         _assertSource(BASE_CCTP_DOMAIN, ETHEREUM, reporter, 2000);
     }
 
-    /// RA7: the same (chainId, domain) again updates the reporter and the threshold; the old reporter is refused.
+    /// The same (chainId, domain) again updates the reporter and the threshold; the old reporter is refused.
     function test_SetReporterByChainUpdatesInPlace() public {
         address newReporter = makeAddr("newReporter");
         vm.expectEmit(address(adapter));
@@ -603,7 +603,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         _accept(d, ARBITRUM);
     }
 
-    /// RA8: unset reverts `SourceNotSet` for an unmapped domain (domain 0 included), else clears both entries and
+    /// Unset reverts `SourceNotSet` for an unmapped domain (domain 0 included), else clears both entries and
     /// emits `ReporterSet(oldChainId, domain, address(0), 0)`; unset then set works.
     function test_UnsetReporterByDomain() public {
         vm.startPrank(governor);
@@ -632,7 +632,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
         _accept(_default(Route.MockFinalized), ARBITRUM);
     }
 
-    /// TA2: both setters are governor only; the keeper is refused like a stranger.
+    /// Both setters are governor only; the keeper is refused like a stranger.
     function test_SettersAreGovernorOnly() public {
         address reporter = makeAddr("reporter");
         _assertGovernorOnly(
@@ -644,7 +644,8 @@ contract VACCTPAdapterTest is VeashiTestBase {
         assertFalse(isSet);
     }
 
-    /// RA1/TA2: constructor refusals through an external helper (Roles.t.sol:121). Positive control: a transmitter.
+    /// Constructor refusals, through an external helper as in Roles.t.sol's test_ConstructorRejectsZeroGovernor.
+    /// Positive control: a transmitter.
     function test_Constructor() public {
         assertEq(adapter.PROVIDER(), "cctp");
         assertEq(adapter.MESSAGE_TRANSMITTER(), address(storyTransmitter));
@@ -666,7 +667,7 @@ contract VACCTPAdapterTest is VeashiTestBase {
             )
         );
         this.deployAdapter(stub, governor);
-        // Code with no fallback at all reverts without data (RA1); alone, this line would pass on any empty revert.
+        // Code with no fallback at all reverts without data; alone, this line would pass on any empty revert.
         vm.expectRevert(bytes(""));
         this.deployAdapter(address(gateway), governor);
         vm.expectRevert(Governed.ZeroGovernor.selector);
@@ -680,10 +681,10 @@ contract VACCTPAdapterTest is VeashiTestBase {
         return new CCTPAdapter(transmitter, governor_);
     }
 
-    /// A2: every error selector and event topic against its literal A2 signature, with the topic count, the indexed
+    /// Every error selector and event topic against its literal signature, with the topic count, the indexed
     /// values and the data of real logs, so a changed parameter type or `indexed` flag fails here (the other tests
     /// take selectors and topics from the contract itself).
-    function test_ErrorsAndEventsMatchA2() public {
+    function test_ErrorsAndEventsMatchSignatures() public {
         assertEq(CCTPAdapter.NotMessageTransmitter.selector, bytes4(keccak256("NotMessageTransmitter(address)")));
         assertEq(
             CCTPAdapter.UnauthorizedCCTPReceive.selector,
@@ -724,9 +725,9 @@ contract VACCTPAdapterTest is VeashiTestBase {
         }
     }
 
-    // ---------- TA1: the mock's receive side is Circle's ----------
+    // ---------- the mock's receive side is Circle's ----------
 
-    /// TA1: the mock refuses what Circle's `receiveMessage` refuses (MessageTransmitterV2.sol:271-321), reverts (nonce
+    /// The mock refuses what Circle's `receiveMessage` refuses (MessageTransmitterV2.sol:271-321), reverts (nonce
     /// unused) when a handler returns false, marks the nonce used before the handler call, and routes by executed
     /// finality.
     function test_MockReceiveChecks() public {
@@ -868,8 +869,8 @@ contract VACCTPAdapterTest is VeashiTestBase {
     }
 
     /// @dev Expects exactly `err`, then reads that nothing is stored and the nonce is unused. These reads follow a
-    /// revert, which rolls everything back, so they are a baseline and cannot fail: RA11 is shown by each test's
-    /// positive control, which delivers the same nonce afterwards.
+    /// revert, which rolls everything back, so they are a baseline and cannot fail: that a refusal leaves the nonce
+    /// unused is shown by each test's positive control, which delivers the same nonce afterwards.
     function _refuse(Delivery memory d, bytes memory err) internal {
         _send(d, err);
         uint256[10] memory domains = [
