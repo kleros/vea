@@ -15,6 +15,7 @@ import {IMessageTransmitterV2} from "../src/adapters/cctp/interfaces/IMessageTra
 import {GatewayHarness, RecordingReceiver} from "./utils/Mocks.sol";
 import {CCTPMessageV2} from "./utils/CCTPMocks.sol";
 import {CCTPMessageTransmitterV2Code} from "./utils/CCTPMessageTransmitterV2Code.sol";
+import {CCTPInputs} from "../script/cctp/CCTPInputs.sol";
 
 /// @dev The admin part of Circle's MessageTransmitterV2 (MessageTransmitterV2.sol:91-131, Attestable.sol).
 interface IMessageTransmitterV2Admin {
@@ -33,6 +34,20 @@ interface IMessageTransmitterV2Admin {
     function isEnabledAttester(address attester) external view returns (bool);
 
     function getNumEnabledAttesters() external view returns (uint256);
+
+    /// @dev Owner only (BaseMessageTransmitter.sol).
+    function setMaxMessageBodySize(uint256 newMaxMessageBodySize) external;
+}
+
+/// @dev Exposes the CCTP checks that Preflight and the deploy scripts run on each side of a route.
+contract CCTPInputsHarness is CCTPInputs {
+    function reporterInputs() external view returns (CCTPReporterInputs memory) {
+        return _cctpReporterInputs();
+    }
+
+    function adapterInputs() external view returns (CCTPAdapterInputs memory) {
+        return _cctpAdapterInputs();
+    }
 }
 
 /// @notice SPEC TA7: the reporter and the adapter against Circle's REAL MessageTransmitterV2 code, without a fork.
@@ -206,6 +221,68 @@ contract VACCTPRealTransmitterTest is Test {
         _execute(arb, arc, message, messageId);
     }
 
+    /// Circle applies `maxMessageBodySize()` when a message is sent, not when one is received. With the Arbitrum
+    /// Sepolia transmitter's cap lowered below the reporter's 192-byte body, the route into Arbitrum Sepolia still
+    /// delivers and passes the checks of both sides; the route out of it is refused by the real `sendMessage` and by
+    /// the reporter side's check. The adapter side still refuses a transmitter that was never initialized, as the
+    /// implementation behind Circle's proxy is. vm.setEnv is process-wide: no other test reads the CCTP keys.
+    function test_BodySizeCapIsCheckedOnTheSendingSideOnly() public {
+        vm.prank(makeAddr("owner"));
+        IMessageTransmitterV2Admin(ARBITRUM_SEPOLIA_TRANSMITTER).setMaxMessageBodySize(128);
+        assertEq(IMessageTransmitterV2(ARBITRUM_SEPOLIA_TRANSMITTER).maxMessageBodySize(), 128);
+        // DeploymentState reads the route's chain ids when it is constructed; the values the other script tests set.
+        vm.setEnv("REPORTER_CHAIN_ID", "1");
+        vm.setEnv("ADAPTER_CHAIN_ID", "2");
+        CCTPInputsHarness inputs = new CCTPInputsHarness();
+
+        // Into Arbitrum Sepolia: the real `receiveMessage` takes the 192-byte body.
+        _roundTrip(arc, arb, keccak256("body size nonce"));
+        _setRouteEnv(ARC_TRANSMITTER, ARC_DOMAIN, ARBITRUM_SEPOLIA_TRANSMITTER, ARBITRUM_SEPOLIA_DOMAIN);
+        inputs.reporterInputs();
+        inputs.adapterInputs();
+
+        // The same code never initialized, as the implementation behind Circle's proxy is: localDomain() and
+        // version() answer like the proxy's, but nonce 0 is unused, and the adapter side refuses it.
+        address uninitialized = makeAddr("uninitialized transmitter");
+        vm.etch(uninitialized, CCTPMessageTransmitterV2Code.ARBITRUM_SEPOLIA);
+        assertEq(IMessageTransmitterV2(uninitialized).localDomain(), ARBITRUM_SEPOLIA_DOMAIN);
+        assertEq(IMessageTransmitterV2(uninitialized).version(), 1);
+        assertEq(IMessageTransmitterV2(uninitialized).usedNonces(bytes32(0)), 0);
+        _setRouteEnv(ARC_TRANSMITTER, ARC_DOMAIN, uninitialized, ARBITRUM_SEPOLIA_DOMAIN);
+        vm.expectRevert(
+            bytes(
+                string.concat(
+                    "CCTP_ADAPTER_TRANSMITTER ",
+                    vm.toString(uninitialized),
+                    " is not an initialized MessageTransmitterV2 (nonce 0 unused): ",
+                    "set the proxy, not the implementation behind it"
+                )
+            )
+        );
+        inputs.adapterInputs();
+
+        // Out of Arbitrum Sepolia: the real `sendMessage` refuses the body, and so does the reporter side's check.
+        vm.chainId(ARBITRUM_SEPOLIA);
+        IHashiReporter[] memory r = new IHashiReporter[](1);
+        IHashiAdapter[] memory a = new IHashiAdapter[](1);
+        r[0] = IHashiReporter(address(arb.reporter));
+        a[0] = IHashiAdapter(address(arc.adapter));
+        vm.expectRevert(bytes("Message body exceeds max size"));
+        arb.gateway.dispatch(ARC, 1, makeAddr("receiver"), "ping", r, a);
+        _setRouteEnv(ARBITRUM_SEPOLIA_TRANSMITTER, ARBITRUM_SEPOLIA_DOMAIN, ARC_TRANSMITTER, ARC_DOMAIN);
+        vm.expectRevert(
+            bytes(
+                string.concat(
+                    "CCTP_REPORTER_TRANSMITTER ",
+                    vm.toString(ARBITRUM_SEPOLIA_TRANSMITTER),
+                    " takes message bodies up to 128 bytes; the reporter sends 192 for one message"
+                )
+            )
+        );
+        inputs.reporterInputs();
+        inputs.adapterInputs();
+    }
+
     // ---------- helpers ----------
 
     function _deploy(
@@ -318,5 +395,19 @@ contract VACCTPRealTransmitterTest is Test {
         assertEq(IMessageTransmitterV2Admin(transmitter).signatureThreshold(), 1);
         assertEq(IMessageTransmitterV2Admin(transmitter).getNumEnabledAttesters(), 1);
         assertTrue(IMessageTransmitterV2Admin(transmitter).isEnabledAttester(vm.addr(attesterKey)));
+    }
+
+    /// @dev The CCTP keys of one route, as deploy-route.sh exports them.
+    function _setRouteEnv(
+        address reporterTransmitter,
+        uint32 reporterDomain,
+        address adapterTransmitter,
+        uint32 adapterDomain
+    ) internal {
+        vm.setEnv("CCTP_REPORTER_TRANSMITTER", vm.toString(reporterTransmitter));
+        vm.setEnv("CCTP_REPORTER_DOMAIN", vm.toString(reporterDomain));
+        vm.setEnv("CCTP_ADAPTER_TRANSMITTER", vm.toString(adapterTransmitter));
+        vm.setEnv("CCTP_ADAPTER_DOMAIN", vm.toString(adapterDomain));
+        vm.setEnv("CCTP_MIN_FINALITY_THRESHOLD", "2000");
     }
 }

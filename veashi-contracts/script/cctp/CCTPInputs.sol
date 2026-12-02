@@ -46,8 +46,8 @@ abstract contract CCTPInputs is DeploymentState {
         inputs.minFinalityThreshold = _cctpMinFinalityThreshold();
     }
 
-    /// @dev Reporter chain checks: the env against the transmitter, plus a syntax check of the adapter side's
-    /// transmitter key so a reporter-chain preflight catches it before the first broadcast.
+    /// @dev Reporter chain checks: the env against the transmitter, the transmitter's body size cap, plus a syntax
+    /// check of the adapter side's transmitter key so a reporter-chain preflight catches it before the first broadcast.
     function _cctpReporterInputs() internal view returns (CCTPReporterInputs memory inputs) {
         inputs = _cctpReporterEnv();
         _cctpRequireTransmitter(
@@ -56,6 +56,7 @@ abstract contract CCTPInputs is DeploymentState {
             "CCTP_REPORTER_DOMAIN",
             inputs.reporterDomain
         );
+        _cctpRequireBodySize("CCTP_REPORTER_TRANSMITTER", inputs.transmitter);
         _envAddressRequired("CCTP_ADAPTER_TRANSMITTER");
     }
 
@@ -67,7 +68,9 @@ abstract contract CCTPInputs is DeploymentState {
         inputs.minFinalityThreshold = _cctpMinFinalityThreshold();
     }
 
-    /// @dev Adapter chain checks: the env against the transmitter.
+    /// @dev Adapter chain checks: the env against the transmitter, and that the transmitter is initialized. Not its body
+    /// size cap: Circle applies maxMessageBodySize() when a message is sent, not when one is received, and the adapter
+    /// side only receives.
     function _cctpAdapterInputs() internal view returns (CCTPAdapterInputs memory inputs) {
         inputs = _cctpAdapterEnv();
         _cctpRequireTransmitter(
@@ -76,6 +79,7 @@ abstract contract CCTPInputs is DeploymentState {
             "CCTP_ADAPTER_DOMAIN",
             inputs.adapterDomain
         );
+        _cctpRequireInitialized("CCTP_ADAPTER_TRANSMITTER", inputs.transmitter);
     }
 
     /// @dev CCTP_REPORTER_DOMAIN and CCTP_ADAPTER_DOMAIN: required, 0 allowed, and different.
@@ -98,8 +102,7 @@ abstract contract CCTPInputs is DeploymentState {
         );
     }
 
-    /// @dev `transmitter` is a MessageTransmitterV2 for `domain`: localDomain() is that side's domain key, version() is
-    /// 1, and maxMessageBodySize() takes the reporter's body.
+    /// @dev `transmitter` is a MessageTransmitterV2 for `domain`: localDomain() is that side's domain key, version() 1.
     function _cctpRequireTransmitter(
         string memory key,
         address transmitter,
@@ -133,6 +136,10 @@ abstract contract CCTPInputs is DeploymentState {
                 ": these contracts speak CCTP v2 (version 1)"
             )
         );
+    }
+
+    /// @dev The sending transmitter's maxMessageBodySize() takes the reporter's body; `sendMessage` reverts above it.
+    function _cctpRequireBodySize(string memory key, address transmitter) private view {
         uint256 maxBody = _cctpView(
             key,
             transmitter,
@@ -150,6 +157,25 @@ abstract contract CCTPInputs is DeploymentState {
                 " bytes; the reporter sends ",
                 vm.toString(CCTP_MESSAGE_BODY_SIZE),
                 " for one message"
+            )
+        );
+    }
+
+    /// @dev Circle's initialize() marks nonce 0 used. The implementation behind the proxy answers localDomain() and
+    /// version() like the proxy but has nonce 0 unused; an adapter bound to it refuses every message the proxy delivers.
+    /// On the reporter side the body size check refuses it (its maxMessageBodySize() is 0).
+    function _cctpRequireInitialized(string memory key, address transmitter) private view {
+        (bool ok, bytes memory ret) = transmitter.staticcall(
+            abi.encodeCall(IMessageTransmitterV2.usedNonces, (bytes32(0)))
+        );
+        require(
+            ok && ret.length == 32 && abi.decode(ret, (uint256)) == 1,
+            string.concat(
+                key,
+                " ",
+                vm.toString(transmitter),
+                " is not an initialized MessageTransmitterV2 (nonce 0 unused): ",
+                "set the proxy, not the implementation behind it"
             )
         );
     }
