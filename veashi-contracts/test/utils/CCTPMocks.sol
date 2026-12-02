@@ -1,5 +1,17 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 pragma solidity ^0.8.24;
+
+/*
+ * CCTPMessageV2 and MockMessageTransmitterV2 are licensed under the Apache License, Version 2.0. They are changed
+ * from Circle's evm-cctp-contracts (https://github.com/circlefin/evm-cctp-contracts) at commit
+ * a92a2b4e7e6ef99bf0b05dca71780f5ec190e729, src/messages/v2/MessageV2.sol, src/messages/v2/AddressUtils.sol,
+ * src/v2/MessageTransmitterV2.sol, src/v2/BaseMessageTransmitter.sol and src/v2/FinalityThresholds.sol:
+ * Copyright 2024 Circle Internet Group, Inc. All rights reserved.
+ * Changes: rewritten in Solidity 0.8 as test mocks, without attestation signatures, pausing, roles, initializer or
+ * TypedMemView; the message is read with plain byte copies, and `fill` and a send counter are added.
+ * The rest of this file (FalseMessageHandler, NotATransmitter, NonceObservingHandler and ReentrantMessageTransmitter)
+ * is this project's own code, licensed under the MIT License. See NOTICE and LICENSE-APACHE.
+ */
 
 import {IMessageHandlerV2} from "../../src/adapters/cctp/interfaces/IMessageHandlerV2.sol";
 import {IReporter} from "../../src/interfaces/IReporter.sol";

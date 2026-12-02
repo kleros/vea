@@ -1,5 +1,16 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: MIT AND Apache-2.0
 pragma solidity ^0.8.24;
+
+/*
+ * The IMessageTransmitterV2Admin interface below is licensed under the Apache License, Version 2.0. Its declarations
+ * are taken from Circle's evm-cctp-contracts (https://github.com/circlefin/evm-cctp-contracts) at commit
+ * a92a2b4e7e6ef99bf0b05dca71780f5ec190e729, src/v2/MessageTransmitterV2.sol, src/v2/BaseMessageTransmitter.sol and
+ * src/roles/Attestable.sol:
+ * Copyright 2024 Circle Internet Group, Inc. All rights reserved.
+ * Copyright (c) 2022, Circle Internet Financial Limited.
+ * Changes: only the declarations are kept, as the external functions of a Solidity 0.8 interface.
+ * The rest of this file is this project's own code, licensed under the MIT License. See NOTICE and LICENSE-APACHE.
+ */
 
 import {Test} from "forge-std/Test.sol";
 import {Vm} from "forge-std/Vm.sol";

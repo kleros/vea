@@ -1,17 +1,109 @@
-The files below are derived from Circle's evm-cctp-contracts
+The files and parts of files below are derived from Circle's evm-cctp-contracts
 (https://github.com/circlefin/evm-cctp-contracts) at commit a92a2b4e7e6ef99bf0b05dca71780f5ec190e729
 and are licensed under the Apache License, Version 2.0. A copy of the License is in LICENSE-APACHE.
 
 - src/adapters/cctp/interfaces/IMessageHandlerV2.sol
 - src/adapters/cctp/interfaces/IMessageTransmitterV2.sol
 - test/utils/CCTPMessageTransmitterV2Code.sol (the compiled runtime code of MessageTransmitterV2)
+- test/utils/CCTPMocks.sol (only CCTPMessageV2 and MockMessageTransmitterV2, test mocks changed from
+  Circle's src/messages/v2/MessageV2.sol, src/messages/v2/AddressUtils.sol, src/v2/MessageTransmitterV2.sol,
+  src/v2/BaseMessageTransmitter.sol and src/v2/FinalityThresholds.sol)
+- test/CCTPRealTransmitter.t.sol (only its IMessageTransmitterV2Admin interface, declarations taken from
+  Circle's src/v2/MessageTransmitterV2.sol, src/v2/BaseMessageTransmitter.sol and src/roles/Attestable.sol)
 
-The Circle sources they are derived from carry one of these two copyright lines:
+The rest of test/utils/CCTPMocks.sol and of test/CCTPRealTransmitter.t.sol is this project's own code, licensed
+under the MIT License in the repository's LICENSE file, so these two files carry
+"SPDX-License-Identifier: MIT AND Apache-2.0".
+
+The Circle sources that the files and parts of files listed above are derived from carry one of these two
+copyright lines:
 
 Copyright 2024 Circle Internet Group, Inc. All rights reserved.
 Copyright (c) 2022, Circle Internet Financial Limited.
 
-The NOTICES file of that repository at that commit reads as follows. The paths in it are paths in that
-repository.
+The second line is the one in Circle's src/interfaces/IReceiver.sol, src/roles/Attestable.sol, src/roles/Ownable.sol,
+src/roles/Ownable2Step.sol, src/roles/Pausable.sol and src/roles/Rescuable.sol. Code from those files is in:
+
+- src/adapters/cctp/interfaces/IMessageTransmitterV2.sol: the receiveMessage declaration and its @param message
+  line, from IReceiver.sol
+- test/utils/CCTPMessageTransmitterV2Code.sol: the compiled Attestable, Ownable, Ownable2Step, Pausable and Rescuable
+- test/CCTPRealTransmitter.t.sol: the signatureThreshold, isEnabledAttester and getNumEnabledAttesters declarations,
+  from Attestable.sol
+
+All other Circle code in the files listed above comes from Circle sources that carry the first line.
+
+The compiled MessageTransmitterV2 in test/utils/CCTPMessageTransmitterV2Code.sol also contains code that Circle's
+sources import or fork from the files below, and an attestation signature check that Circle's src/roles/Attestable.sol
+says is based on Simple Multisig. The files below are licensed under the MIT License. Their copyright lines and
+license texts follow.
+
+- OpenZeppelin Contracts v3.4.2 (https://github.com/OpenZeppelin/openzeppelin-contracts), commit
+  8e0296096449d9b1cd7c5631e917330635244c37: Address, Context, ECDSA, EnumerableSet, IERC20 and SafeERC20,
+  imported by Circle's sources, and SafeMath, imported by SafeERC20.
+  Copyright (c) 2016-2020 zOS Global Limited
+- OpenZeppelin Contracts, commit 7c5f6bc2c8743d83443fa46395d75f2f3f99054a: contracts/access/Ownable.sol and
+  contracts/access/Ownable2Step.sol, forked into Circle's src/roles/Ownable.sol and src/roles/Ownable2Step.sol.
+  Copyright (c) 2016-2022 zOS Global Limited and contributors
+- OpenZeppelin Contracts, commit 3e6c86392c97fbc30d3d20a378a6f58beba08eba: contracts/proxy/utils/Initializable.sol,
+  forked into Circle's src/proxy/Initializable.sol.
+  Copyright (c) 2016-2023 zOS Global Limited and contributors
+- memview-sol v2.1.2 (https://github.com/summa-tx/memview-sol), commit 79a08cb25aac047d81c67c5422c9b55abfac8635:
+  contracts/SafeMath.sol, imported by its contracts/TypedMemView.sol.
+  Copyright (c) 2016 Smart Contract Solutions, Inc.
+- Simple Multisig (https://github.com/christianlundkvist/simple-multisig), commit
+  560c463c8651e0a4da331bd8f245ccd2a48ab63d: contracts/SimpleMultiSig.sol. Circle's src/roles/Attestable.sol says that
+  its attestation signature check, _verifyAttestationSignatures, is based on Simple Multisig at that commit.
+  Copyright (c) 2017 Christian Lundkvist
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be included
+in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS
+OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.
+IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
+CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
+TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
+SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+
+- centre-tokens (https://github.com/centrehq/centre-tokens), commit 0d3cab14ebd133a83fc834dbd48d0468bdf0b391:
+  contracts/v1/Pausable.sol, forked into Circle's src/roles/Pausable.sol.
+  Copyright (c) 2016 Smart Contract Solutions, Inc.
+  Copyright (c) 2018-2020 CENTRE SECZ0
+- centre-tokens, same commit: contracts/v1.1/Rescuable.sol, forked into Circle's src/roles/Rescuable.sol.
+  Copyright (c) 2018-2020 CENTRE SECZ
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+The compiled MessageTransmitterV2 also contains memview-sol's contracts/TypedMemView.sol (memview-sol commit
+79a08cb25aac047d81c67c5422c9b55abfac8635). That file is licensed "MIT OR Apache-2.0" and carries no copyright line.
+It is used here under the Apache License, Version 2.0 (LICENSE-APACHE).
+
+The NOTICES file of Circle's evm-cctp-contracts at commit a92a2b4e7e6ef99bf0b05dca71780f5ec190e729 reads as
+follows. The paths in it are paths in that repository.
 
 This repository includes files inspired by https://github.com/nomad-xyz/monorepo, including but not limited to src/messages/Message.sol, src/messages/BurnMessage.sol, src/interfaces/IMessageHandler.sol, src/TokenMessenger.sol, and src/MessageTransmitter.sol.
