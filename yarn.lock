@@ -5080,7 +5080,7 @@ __metadata:
   version: 0.0.0-use.local
   resolution: "@kleros/vea-relayer-cli@workspace:relayer-cli"
   dependencies:
-    "@kleros/veashi-sdk": "npm:@kleros/veashi-sdk@0.1.0"
+    "@kleros/veashi-sdk": "npm:@kleros/veashi-sdk@0.1.1"
     "@typechain/ethers-v6": "npm:^0.5.1"
     "@types/jest": "npm:^29.5.14"
     dotenv: "npm:^16.4.5"
@@ -5233,6 +5233,13 @@ __metadata:
   version: 0.1.0
   resolution: "@kleros/veashi-sdk@npm:0.1.0"
   checksum: 10/b8e73dc3acc51687af3f90f9ac76a5836563ca0029df547fd3ce114b93906fc98a3c13534bcc028df6ee33ef1e377282e9758c02b1c86a0fb69eae2668740388
+  languageName: node
+  linkType: hard
+
+"@kleros/veashi-sdk@npm:@kleros/veashi-sdk@0.1.1":
+  version: 0.1.1
+  resolution: "@kleros/veashi-sdk@npm:0.1.1"
+  checksum: 10/a546b3410692fcde10632aaf582d6f060e944d7ea0439a6ce40f02417ec2442bba15c8fa6592bc5149b916e763a2961cdaa74e015b056845ef7f0561cd0d5b63
   languageName: node
   linkType: hard
 
