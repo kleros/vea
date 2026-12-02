@@ -12,7 +12,8 @@ import {DeploymentState} from "../helpers/DeploymentState.sol";
 abstract contract CCTPInputs is DeploymentState {
     /// @dev `version()` of Circle's MessageTransmitterV2 (CCTP v2 messages).
     uint32 internal constant CCTP_MESSAGE_VERSION = 1;
-    /// @dev The body the reporter sends for one message, abi.encode(uint256[1], bytes32[1]); n messages take 128 + 64n.
+    /// @dev The body the reporter sends for one message: abi.encode(ids, hashes) of a dynamic uint256[] and bytes32[]
+    /// with one element each (two offsets, two lengths, the id and the hash). n messages take 128 + 64n bytes.
     uint256 internal constant CCTP_MESSAGE_BODY_SIZE = 192;
 
     struct CCTPReporterInputs {
