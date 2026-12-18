@@ -28,13 +28,3 @@ updates:
     assignees:
       - jaybuidl
       - alcercu
-  - package-ecosystem: "docker"
-    directory: "/bots"
-    schedule:
-      interval: "daily"
-    labels:
-      - "Type: Security Patch"
-      - "dependencies"
-    assignees:
-      - jaybuidl
-      - alcercu
