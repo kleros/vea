@@ -1,6 +1,15 @@
 import path from "path";
 import EventEmitter from "events";
-import { initialize, updateStateFile, cleanupAllLockFiles, setupExitHandlers, ShutdownManager } from "./relayerHelpers";
+import { ZeroAddress } from "ethers";
+import {
+  initialize,
+  updateStateFile,
+  cleanupAllLockFiles,
+  setupExitHandlers,
+  ShutdownManager,
+  getNetworkConfig,
+} from "./relayerHelpers";
+import { SDK_ROUTES, routeChainIds } from "../tests/hashi/sdkRoutes";
 
 describe("relayerHelpers", () => {
   const emitter = new EventEmitter();
@@ -210,6 +219,28 @@ describe("relayerHelpers", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
       expect(shutdownManager.getIsShuttingDown()).toBe(true);
       expect(capturedExitCode).toBe(0);
+    });
+  });
+});
+
+describe("getNetworkConfig", () => {
+  const savedEnv = { ...process.env };
+
+  afterEach(() => {
+    process.env = { ...savedEnv };
+  });
+
+  it("returns one Hashi route config per HASHI_CHAINS pair, for every SDK route", () => {
+    delete process.env.VEA_CHAINS;
+    process.env.HASHI_CHAINS = SDK_ROUTES.join(",");
+    process.env.SENDER_ADDRESSES_HASHI = ZeroAddress;
+
+    const configs = getNetworkConfig();
+
+    expect(configs).toHaveLength(SDK_ROUTES.length);
+    configs.forEach((config, i) => {
+      const [sourceChainId, targetChainId] = routeChainIds(SDK_ROUTES[i]);
+      expect(config).toEqual(expect.objectContaining({ sourceChainId, targetChainId, isHashi: true }));
     });
   });
 });
