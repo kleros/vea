@@ -3,6 +3,7 @@ import { makeError } from "ethers";
 import { relay, relayAllFrom, relayBatch } from "./relay";
 import { BotEvents } from "./botEvents";
 import { ExecutionError } from "./errors";
+import { withChainLock } from "./chainLock";
 import { fixtures } from "../tests/revert/fixtures";
 
 const { T1, T2, T3, R1, R3 } = fixtures;
@@ -158,6 +159,35 @@ describe("relay", () => {
       // With an estimated gas of 500000, the computed gasLimit is (500000 * 120)/100 = 600000.
       expect(mockBatchSend).toHaveBeenCalledWith([veaOutboxAddress], [0], ["callData_0"], { gasLimit: 600000 });
       expect(updatedNonce).toBe(1);
+    });
+
+    it("should wait for another route's transaction on the same chain before sending", async () => {
+      // Every route signs with one key: two sends on one chain at once could take the same nonce
+      let releaseOther!: () => void;
+      const other = withChainLock(targetChainId, () => new Promise<void>((resolve) => (releaseOther = resolve)));
+      const relaying = relayBatch({
+        targetChainId,
+        network,
+        nonce,
+        maxBatchSize,
+        emitter: mockEmitter,
+        fetchBridgeConfig,
+        fetchCount,
+        fetchVeaOutbox,
+        fetchProofAtCount,
+        fetchMessageDataToRelay,
+        fetchBatcher,
+      });
+
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+      expect(veaOutboxMock.sendMessage.staticCall).toHaveBeenCalled();
+      expect(mockBatchSend.estimateGas).not.toHaveBeenCalled();
+      expect(mockBatchSend).not.toHaveBeenCalled();
+
+      releaseOther();
+      await other;
+      await expect(relaying).resolves.toBe(1);
+      expect(mockBatchSend).toHaveBeenCalledTimes(1);
     });
 
     it("should relay multiple messages in a single batch", async () => {

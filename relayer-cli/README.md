@@ -4,12 +4,14 @@ Relays messages from VeaInbox contracts on source chains to VeaOutbox contracts 
 
 ## How it works
 
-Each configured chain runs in a loop:
+Each configured route runs in its own loop:
 
-1. **Standard relay** — reads the latest snapshot root from the subgraph, batches unrelayed messages, and submits them via `TransactionBatcher`.
-2. **Hashi executor** — scans `MessageDispatched` logs on the source chain, checks threshold via the Hashi contract, and executes eligible messages on the target chain via the Yaru contract.
+1. **Standard relay** — reads the latest snapshot root from the subgraph, batches unrelayed messages, and submits them via `TransactionBatcher`. A testnet route runs again after the next epoch, a devnet route after 2 minutes.
+2. **Hashi executor** — scans `MessageDispatched` logs on the source chain, checks threshold via the Hashi contract, and executes eligible messages on the target chain via the Yaru contract. It runs again 5 minutes after each turn.
 
-Hashi pairs are configured separately (see `HASHI_CHAINS` below).
+Hashi pairs are configured separately (see `HASHI_CHAINS` below). A route whose turn fails is retried 5 minutes later.
+
+Routes run at the same time, so a route that is slow, stuck on an RPC or failing does not delay the others. Only sending waits: every route signs with `PRIVATE_KEY`, so routes that send on the same chain take turns (a Vea relay and the Hashi routes that target Sepolia, for example), and one route's transaction (up to 5 minutes for its confirmation) can hold the next route's send on that chain.
 
 ### Hashi checkpoints
 
@@ -74,7 +76,7 @@ Each network type is enabled by setting its sender list. Use `0x0000000000000000
 
 | Variable             | Description                                                                                                                    |
 | -------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `HEARTBEAT_URL`      | URL to ping on start, each cycle, and on stop                                                                                  |
+| `HEARTBEAT_URL`      | URL to ping on start, every 5 minutes while running, and on stop                                                               |
 | `LOCAL_DEPLOY`       | Set to `true` to enable pino-pretty coloured log output                                                                        |
 | `RELAYER_ENVIO_YAHO` | Envio GraphQL endpoint with the Yaho `MessageDispatched` events (envio-indexer); unset, the Hashi executor scans logs over RPC |
 
