@@ -921,7 +921,6 @@ describe("Integration tests", async () => {
       );
       const epochPeriod = Number(await veaOutbox.epochPeriod());
 
-      const batchMerkleRoot = await veaInbox.snapshots(epoch);
       await network.provider.send("evm_increaseTime", [epochPeriod]);
       await network.provider.send("evm_mine");
       // bridger tx starts - bridger creates fakeData & fakeHash
@@ -999,9 +998,9 @@ describe("Integration tests", async () => {
       );
       const verifyAndRelayTx = await veaOutbox.connect(relayer).sendMessage(proof, 0, to, from, msgData);
       await expect(verifyAndRelayTx).to.emit(veaOutbox, "MessageRelayed").withArgs(0);
-      expect(
+      await expect(
         veaOutbox.connect(relayer).withdrawClaimDeposit(epoch, {
-          stateRoot: batchMerkleRoot,
+          stateRoot: fakeHash,
           claimer: bridger.address,
           timestampClaimed: block.timestamp,
           timestampVerification: blockStartValidation.timestamp!,
@@ -1011,9 +1010,10 @@ describe("Integration tests", async () => {
         })
       ).to.be.revertedWith("Claim failed.");
 
+      // Both deposited 10 ETH: the challenger gets their own back plus half of the bridger's, the other half is burnt
       await expect(
         veaOutbox.connect(relayer).withdrawChallengeDeposit(epoch, {
-          stateRoot: batchMerkleRoot,
+          stateRoot: fakeHash,
           claimer: bridger.address,
           timestampClaimed: block.timestamp,
           timestampVerification: blockStartValidation.timestamp!,
@@ -1021,6 +1021,9 @@ describe("Integration tests", async () => {
           honest: 2,
           challenger: challenger.address,
         })
+      ).to.changeEtherBalances(
+        [challenger, bridger, ethers.ZeroAddress, veaOutbox],
+        [15n * ONE_ETH, 0n, 5n * ONE_ETH, -20n * ONE_ETH]
       );
     });
 
