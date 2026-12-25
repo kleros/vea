@@ -42,8 +42,8 @@ export const configurableInitialize = (emitter: EventEmitter) => {
   emitter.on(BotEvents.STARTED, (chainId, network) => {
     logger.info({ chainId, network }, `relayer_started`);
   });
-  emitter.on(BotEvents.WAITING, (delayAmount) => {
-    logger.info({ delayAmount }, "waiting_for_next_cycle");
+  emitter.on(BotEvents.WAITING, (delayAmount, route) => {
+    logger.info({ delayAmount, route }, "waiting_for_next_cycle");
   });
   emitter.on(BotEvents.EXIT, () => {
     logger.info("exiting");
@@ -105,6 +105,9 @@ export const configurableInitialize = (emitter: EventEmitter) => {
   });
   emitter.on(BotEvents.INDEXING, (fromBlock, toBlock) => {
     logger.debug({ fromBlock, toBlock }, "indexing_hashi_messages");
+  });
+  emitter.on(BotEvents.INDEXING_STOPPED, (sourceChainId, targetChainId, scannedTo, err) => {
+    logger.warn({ sourceChainId, targetChainId, scannedTo, err }, "hashi_log_scan_stopped_keeping_scanned_blocks");
   });
   emitter.on(BotEvents.ENVIO_INDEXING, (chainId, fromBlock) => {
     logger.debug({ chainId, fromBlock }, "indexing_hashi_messages_from_envio");

@@ -1,0 +1,168 @@
+type RouteAddresses = { yaho: string; yaru: string; hashi: string };
+
+/**
+ * Every Hashi route in @kleros/veashi-sdk 0.1.1 with its Yaho (source chain), Yaru and Hashi (target chain), copied by
+ * hand from veashi-sdk/addresses/<route>.json and checked on chain (Yaru.YAHO(), Yaru.HASHI(), Yaru.SOURCE_CHAIN_ID()).
+ * Written out rather than read from the SDK, so an SDK with a missing route or a changed address fails the tests.
+ */
+export const SDK_ROUTE_ADDRESSES: { [route: string]: RouteAddresses } = {
+  "1-4217": {
+    yaho: "0x44d3d3d8cB731958Df78DAf531b16E23DfB27450",
+    yaru: "0x1F851DE0e959ad33193e5449EC4C23A66eAdbCC7",
+    hashi: "0x5f629f27BA26E17e7E309D886A8490d9e0124bd1",
+  },
+  "1-4663": {
+    yaho: "0xA6243C9DDf54de341De4D30F6955bdF50dE8e488",
+    yaru: "0x5f629f27BA26E17e7E309D886A8490d9e0124bd1",
+    hashi: "0xDdb3cBE1EBdF9095618913C90383AD33d5170C32",
+  },
+  "1-5042": {
+    yaho: "0x969AB2aC35EC63AB70C70e5ab604Cf48e8367A95",
+    yaru: "0xc25beD933fF49a619A88a326Ab1C5e4f8d60c4Cd",
+    hashi: "0xfb0debdc5BDeABa01e575DFEf523D68b846552A1",
+  },
+  "1-8453": {
+    yaho: "0x47F3Ba12550dFA097c77A10eB6472a881Ea5AA0e",
+    yaru: "0x6edeB1ee954744512A1928B13e7C3Ce5D8Ad84fC",
+    hashi: "0x99A4Cf71D089a282Ac171D9bDFEB7D182Ff13f83",
+  },
+  "11155111-5042002": {
+    yaho: "0xc7adf4dED023475f1b601E39444634DF4Ca62905",
+    yaru: "0x7AA0c9376178EBC081eAd5C49801C86Ce834D629",
+    hashi: "0x4d1B257678247A2Bc84A4B8A8a77e16D26484CFe",
+  },
+  "11155111-84532": {
+    yaho: "0xb286025885808F2A2D42cd9e2204D007f52b135e",
+    yaru: "0xd2130B20CB7A1E11cBA1451B029020d5a33229Bc",
+    hashi: "0x3c2e4C805141BfA811e39c76aE8E1c7a1f1dC881",
+  },
+  "1514-42161": {
+    yaho: "0x0313f25f51f8846fdDFaBCb7F0672e4D3E1C0E76",
+    yaru: "0x43017e1d9f66f7E7Be4055CFf6a490F57aF9b8De",
+    hashi: "0x84757602e211E2B2afFB6b1a171f9B05E9Ef0a66",
+  },
+  "42161-1514": {
+    yaho: "0xD0375320591ff87797CEb03CBeE80C82fD61BC77",
+    yaru: "0x5f629f27BA26E17e7E309D886A8490d9e0124bd1",
+    hashi: "0xDdb3cBE1EBdF9095618913C90383AD33d5170C32",
+  },
+  "42161-4217": {
+    yaho: "0x8d0FEC421618dD7c82fB3009DB3f27d87F8026df",
+    yaru: "0xa59ce958981632C2fe2028717e79C3717858C720",
+    hashi: "0x5ad7BF3F57055C41140d03cFf428C3c1CB763c0b",
+  },
+  "42161-4663": {
+    yaho: "0xd578fa969579CB7b560446D486C8451cd454C8cd",
+    yaru: "0x47F3Ba12550dFA097c77A10eB6472a881Ea5AA0e",
+    hashi: "0x4927729791055c0671950E8Ad736e1F0e531eF58",
+  },
+  "42161-8453": {
+    yaho: "0xD0375320591ff87797CEb03CBeE80C82fD61BC77",
+    yaru: "0x8eF6a2C992fCAA06C9E4e08399fad407CAB2eDBF",
+    hashi: "0xC1AE18E970760e21Cca355387940e3C5BBcE4A40",
+  },
+  "421614-10200": {
+    yaho: "0xDbdF80c87f414fac8342e04D870764197bD3bAC7",
+    yaru: "0x639c26C9F45C634dD14C599cBAa27363D4665C53",
+    hashi: "0x78E4ae687De18B3B71Ccd0e8a3A76Fed49a02A02",
+  },
+  "421614-11155111": {
+    yaho: "0xDbdF80c87f414fac8342e04D870764197bD3bAC7",
+    yaru: "0x231e48AAEaAC6398978a1dBA4Cd38fcA208Ec391",
+    hashi: "0x78E4ae687De18B3B71Ccd0e8a3A76Fed49a02A02",
+  },
+  "421614-5042002": {
+    yaho: "0xDbdF80c87f414fac8342e04D870764197bD3bAC7",
+    yaru: "0xDd8077Bd7DCfE1832Da274a0072ECCa3a96dFC2F",
+    hashi: "0x4d1B257678247A2Bc84A4B8A8a77e16D26484CFe",
+  },
+  "421614-84532": {
+    yaho: "0xDbdF80c87f414fac8342e04D870764197bD3bAC7",
+    yaru: "0xFe9fF402A80EF4aBA0181759ad4ECDAfc815dFbf",
+    hashi: "0xDEF6Ca77157F93c9F09FfA74E99BBDE79634402c",
+  },
+  "4217-1": {
+    yaho: "0x3e71215c32095fd32c458E683D557709c3cef2f9",
+    yaru: "0xB589ADAb067Fae921fAFdc1e8b724Bd798FD71B1",
+    hashi: "0x9D31A05F4D069a77016e2c4F8F0C7376eAF1e484",
+  },
+  "4217-42161": {
+    yaho: "0xC814209b3814165d70B1A21Fa417D7aad67a7bc0",
+    yaru: "0xcF8ABf5434fAB5f3734B07DE5CE3E151850Cf292",
+    hashi: "0x90585a0Dcafa78c163c1df6408d35b10E9B681D4",
+  },
+  "4663-1": {
+    yaho: "0x7AA0c9376178EBC081eAd5C49801C86Ce834D629",
+    yaru: "0x8c45cEFC3e7272560A4ABa91Be1c8661f27F1e49",
+    hashi: "0xDFd67a68D3c496F1555aF53CD85309d450F8f501",
+  },
+  "4663-42161": {
+    yaho: "0x644Be3a596F082CC36D0bD929ABe855180536ac3",
+    yaru: "0x3c2e4C805141BfA811e39c76aE8E1c7a1f1dC881",
+    hashi: "0x15aC29269b044E1d9042F597513B27Ffa4A7f257",
+  },
+  "5042-1": {
+    yaho: "0x12E24D73f0386ACf281fb5d1502fF159df7616Ff",
+    yaru: "0x05192dAa673078017770CB457572a040CDA092d1",
+    hashi: "0xd231B305F050aAeA434B8c7339D03cd7483d5610",
+  },
+  "5042-42161": {
+    yaho: "0xd231B305F050aAeA434B8c7339D03cd7483d5610",
+    yaru: "0x05192dAa673078017770CB457572a040CDA092d1",
+    hashi: "0xd231B305F050aAeA434B8c7339D03cd7483d5610",
+  },
+  "5042002-11155111": {
+    yaho: "0x644Be3a596F082CC36D0bD929ABe855180536ac3",
+    yaru: "0x8b28125aB531C8E6cC12351F3AFa92918a1B50a1",
+    hashi: "0x0916f19507B7306C2Eb49D8a672C4c79833ABB23",
+  },
+  "5042002-421614": {
+    yaho: "0x644Be3a596F082CC36D0bD929ABe855180536ac3",
+    yaru: "0x5DF915ff0685f811b095c445cFE5d603e57b8873",
+    hashi: "0xD9d428a136d735BA618a6faE4cBdfFf311C8D5cA",
+  },
+  "8453-1": {
+    yaho: "0x88fAa01842E32beA05b167C679443009c3891183",
+    yaru: "0x86F316598225b472b8aA8Df366C0E827C1A75C2f",
+    hashi: "0x8D34B750890b74e3CAF57413808315c0401BEbDA",
+  },
+  "8453-42161": {
+    yaho: "0x88fAa01842E32beA05b167C679443009c3891183",
+    yaru: "0x7Be1C881942D196D5A5Fd258F6957E1E138aaF46",
+    hashi: "0x0b7752631A63452309DE30dE2c13Fa2413cD8546",
+  },
+  "84532-11155111": {
+    yaho: "0xcfD14674659bB15D0304a3608239a46A14d77554",
+    yaru: "0x17962c255EA4D3DAb522d96CDd211F839cA5dfB3",
+    hashi: "0x4c3D38Aba866Cf2eD79F1E877404b39e6db4fFBE",
+  },
+  "84532-421614": {
+    yaho: "0xf69BCD5Ff8A64919BE217bC017454aba4f6daa9D",
+    yaru: "0xEA3799EA443bf65a7Dc8C1dBfd9e64962f9Af724",
+    hashi: "0xD9d428a136d735BA618a6faE4cBdfFf311C8D5cA",
+  },
+};
+
+/** The routes as `sourceChainId-targetChainId`, sorted as text: the HASHI_CHAINS list in .env.dist */
+export const SDK_ROUTES = Object.keys(SDK_ROUTE_ADDRESSES).sort();
+
+/** The RPC variable of each chain on those routes, as the README lists them */
+export const RPC_ENV_BY_CHAIN_ID: { [chainId: number]: string } = {
+  1: "RPC_ETH",
+  1514: "RPC_STORY",
+  4217: "RPC_TEMPO",
+  4663: "RPC_ROBINHOOD",
+  5042: "RPC_ARC",
+  8453: "RPC_BASE",
+  10200: "RPC_CHIADO",
+  42161: "RPC_ARBITRUM_ONE",
+  84532: "RPC_BASE_SEPOLIA",
+  421614: "RPC_ARBITRUM_SEPOLIA",
+  5042002: "RPC_ARC_TESTNET",
+  11155111: "RPC_SEPOLIA",
+};
+
+export const routeChainIds = (route: string): [number, number] => {
+  const [sourceChainId, targetChainId] = route.split("-").map(Number);
+  return [sourceChainId, targetChainId];
+};

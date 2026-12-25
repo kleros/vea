@@ -10,6 +10,7 @@ import { MissingEnvironmentVariable, InvalidChainId, DataError, ExecutionError }
 import { FallbackRpcProvider } from "./fallbackProvider";
 import { decideStaticCallFailure, StaticCallFailureAction } from "./veaRelayHelpers/staticCallFailure";
 import { classifyCallFailure, isMessageSpecific } from "./revertClassifier";
+import { withChainLock } from "./chainLock";
 
 // A transaction not mined within this time fails the run, so the route retries next cycle instead of freezing the bot
 const TX_CONFIRM_TIMEOUT_MS = 5 * 60 * 1000;
@@ -188,11 +189,15 @@ const isMinedRevert = (error: unknown): boolean =>
 type SendOutcome = { error: unknown; broadcast: boolean } | null;
 
 /**
- * Send the calls through the TransactionBatcher and wait for the transaction to be mined
+ * Send the calls through the TransactionBatcher and wait for the transaction to be mined. Every route signs with the
+ * one key, so the send waits until no other route has a transaction going out on the same chain.
  * @returns null once mined, else the error and whether it came after the broadcast (the confirmation) or before it
  *   (gas estimation or the broadcast itself)
  */
-const sendCalls = async (run: RelayRun, nonces: number[], datas: string[]): Promise<SendOutcome> => {
+const sendCalls = (run: RelayRun, nonces: number[], datas: string[]): Promise<SendOutcome> =>
+  withChainLock(run.chainId, () => sendAndConfirm(run, nonces, datas));
+
+const sendAndConfirm = async (run: RelayRun, nonces: number[], datas: string[]): Promise<SendOutcome> => {
   const targets = datas.map(() => run.veaOutboxAddress);
   const values = datas.map(() => 0);
   let tx: Awaited<ReturnType<RelayRun["batcher"]["batchSend"]>>;
