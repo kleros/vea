@@ -5175,7 +5175,7 @@ __metadata:
     "@wagmi/core": "npm:^2.10.2"
     core-js: "npm:^3.30.1"
     eslint: "npm:^8.39.0"
-    eslint-config-prettier: "npm:^8.8.0"
+    eslint-config-prettier: "npm:^10.2.0"
     eslint-import-resolver-parcel: "npm:^1.10.6"
     eslint-plugin-import: "npm:^2.27.5"
     eslint-plugin-prettier: "npm:^4.2.1"
@@ -13390,14 +13390,14 @@ __metadata:
   languageName: node
   linkType: hard
 
-"eslint-config-prettier@npm:^8.8.0":
-  version: 8.10.0
-  resolution: "eslint-config-prettier@npm:8.10.0"
+"eslint-config-prettier@npm:^10.2.0":
+  version: 10.2.0
+  resolution: "eslint-config-prettier@npm:10.2.0"
   peerDependencies:
     eslint: ">=7.0.0"
   bin:
     eslint-config-prettier: bin/cli.js
-  checksum: 10/0a51ab1417cbf80fabcf7a406960a142663539c8140fdb0a187b78f3d708b9d137a62a4bc4e689150e290b667750ddabd1740a516623b0cb4adb6cc1962cfe2c
+  checksum: 10/b9ced6e85464bd425786532e70b5e84f4e418e13adfe195af773c3a2ce3c25c544e36b2bf7a24a8f9544a74e9840dcb5ec9c9be5daf328ef61613ca3a6bf661b
   languageName: node
   linkType: hard
 
@@ -25925,7 +25925,7 @@ __metadata:
     "@commitlint/config-conventional": "npm:^17.6.1"
     conventional-changelog-cli: "npm:^2.2.2"
     eslint: "npm:^8.39.0"
-    eslint-config-prettier: "npm:^8.8.0"
+    eslint-config-prettier: "npm:^10.2.0"
     eslint-config-standard: "npm:^17.0.0"
     eslint-import-resolver-parcel: "npm:^1.10.6"
     eslint-plugin-import: "npm:^2.27.5"
