@@ -26,7 +26,7 @@
     "@graphprotocol/graph-ts": "^0.38.0"
   },
   "devDependencies": {
-    "@graphprotocol/graph-cli": "^0.96.0",
+    "@graphprotocol/graph-cli": "^0.98.1",
     "concat-stream": "^2.0.0",
     "gluegun": "^5.1.2",
     "matchstick-as": "0.5.2"
