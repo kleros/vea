@@ -12,16 +12,23 @@ import {LayerZeroReporter} from "../../src/adapters/layerZero/LayerZeroReporter.
 import {DeBridgeReporter} from "../../src/adapters/deBridge/DeBridgeReporter.sol";
 import {AxelarReporter} from "../../src/adapters/axelar/AxelarReporter.sol";
 import {VeaReporter} from "../../src/adapters/vea/VeaReporter.sol";
+import {CCTPReporter} from "../../src/adapters/cctp/CCTPReporter.sol";
 import {IVeaInbox} from "../../src/adapters/vea/interfaces/IVeaInbox.sol";
 import "./Mocks.sol";
+import {MockMessageTransmitterV2} from "./CCTPMocks.sol";
 
-/// @dev Real Yaho on Arbitrum (42161), a gateway, and the five reporters wired to Story (1514) over mocked bridges.
+/// @dev Real Yaho on Arbitrum (42161), a gateway, and the six reporters wired to Story (1514) over mocked bridges.
+/// Index 0-3 are the paid reporters (ccip, lz, deBridge, axelar), 4 is vea and 5 is cctp.
 abstract contract VeashiTestBase is Test {
     uint256 internal constant ARBITRUM = 42161;
     uint256 internal constant STORY = 1514;
     uint256 internal constant STORY_DEBRIDGE_ID = 100000013;
     uint64 internal constant STORY_CCIP_SELECTOR = 4_017_758_515_557_413_000;
     uint32 internal constant STORY_LZ_EID = 30340;
+    /// @dev Arbitrum's real CCTP domain.
+    uint32 internal constant ARBITRUM_CCTP_DOMAIN = 3;
+    /// @dev Story has no CCTP domain: a test value, not 0, 1000 or 2000, so no field can pass for another.
+    uint32 internal constant STORY_CCTP_DOMAIN = 40;
 
     address internal governor = makeAddr("governor");
     address internal keeper = makeAddr("keeper");
@@ -36,12 +43,14 @@ abstract contract VeashiTestBase is Test {
     MockAxelarGateway internal axelarGateway;
     MockAxelarGasService internal axelarGasService;
     MockVeaInbox internal veaInbox;
+    MockMessageTransmitterV2 internal cctpTransmitter;
 
     CCIPReporter internal ccipReporter;
     LayerZeroReporter internal lzReporter;
     DeBridgeReporter internal deBridgeReporter;
     AxelarReporter internal axelarReporter;
     VeaReporter internal veaReporter;
+    CCTPReporter internal cctpReporter;
 
     Reporter[] internal reporters;
     address[] internal adapters;
@@ -57,6 +66,7 @@ abstract contract VeashiTestBase is Test {
         axelarGateway = new MockAxelarGateway();
         axelarGasService = new MockAxelarGasService();
         veaInbox = new MockVeaInbox();
+        cctpTransmitter = new MockMessageTransmitterV2(ARBITRUM_CCTP_DOMAIN);
 
         ccipReporter = new CCIPReporter(address(yaho), address(ccipRouter), governor, keeper);
         lzReporter = new LayerZeroReporter(
@@ -78,6 +88,7 @@ abstract contract VeashiTestBase is Test {
         );
         address veaAdapter = makeAddr("veaAdapter");
         veaReporter = new VeaReporter(address(yaho), IVeaInbox(address(veaInbox)), veaAdapter, STORY, governor, keeper);
+        cctpReporter = new CCTPReporter(address(yaho), address(cctpTransmitter), 2000, governor, keeper);
 
         vm.startPrank(governor);
         ccipReporter.setChainSelectorByChainId(STORY, STORY_CCIP_SELECTOR);
@@ -86,6 +97,7 @@ abstract contract VeashiTestBase is Test {
         deBridgeReporter.setFee(0.003 ether);
         axelarReporter.setChainNameByChainId(STORY, "story");
         axelarReporter.setFee(0.004 ether);
+        cctpReporter.setDomainByChainId(STORY, STORY_CCTP_DOMAIN);
         vm.stopPrank();
 
         reporters.push(ccipReporter);
@@ -93,16 +105,19 @@ abstract contract VeashiTestBase is Test {
         reporters.push(deBridgeReporter);
         reporters.push(axelarReporter);
         reporters.push(veaReporter);
+        reporters.push(cctpReporter);
         adapters.push(makeAddr("ccipAdapter"));
         adapters.push(makeAddr("lzAdapter"));
         adapters.push(makeAddr("deBridgeAdapter"));
         adapters.push(makeAddr("axelarAdapter"));
         adapters.push(veaAdapter);
+        adapters.push(makeAddr("cctpAdapter"));
 
         for (uint256 i = 0; i < reporters.length; i++) {
             vm.prank(governor);
             reporters[i].setDispatcher(address(gateway));
-            vm.deal(address(reporters[i]), 1 ether);
+            // CCTP charges no fee: its reporter holds nothing, so every CCTP dispatch here runs at balance 0.
+            if (address(reporters[i]) != address(cctpReporter)) vm.deal(address(reporters[i]), 1 ether);
         }
     }
 

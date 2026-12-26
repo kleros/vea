@@ -7,8 +7,7 @@ import {AxelarInputs} from "./AxelarInputs.sol";
 
 contract DeployAxelarAdapter is AxelarInputs {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireAdapterChain();
         _requireNotDeployed("axelarAdapter");
 
@@ -20,7 +19,7 @@ contract DeployAxelarAdapter is AxelarInputs {
         // so the reporter is stored checksummed (vm.toString returns that form).
         string memory reporterString = vm.toString(reporter);
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         AxelarAdapter adapter = new AxelarAdapter(inputs.gateway, deployer);
         adapter.setReporterByChain(REPORTER_CHAIN_ID, inputs.reporterChainName, reporterString);
         vm.stopBroadcast();

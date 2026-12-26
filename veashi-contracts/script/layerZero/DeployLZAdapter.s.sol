@@ -10,8 +10,7 @@ import {LZInputs, LZAdapterInputs} from "./LZInputs.sol";
 /// @dev Deploys the adapter, trusts the route's reporter, pins the receive library and sets the DVN config.
 contract DeployLZAdapter is LZInputs {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireAdapterChain();
         _requireNotDeployed("lzAdapter");
 
@@ -19,7 +18,7 @@ contract DeployLZAdapter is LZInputs {
         address reporter = _loadAddress(".lzReporter");
         bytes32 peer = bytes32(uint256(uint160(reporter)));
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         LayerZeroAdapter adapter = new LayerZeroAdapter(inputs.endpoint, deployer, deployer);
         // lzReceive needs all three: the peer, the enabled reporter and a nonzero chain id for the eid.
         adapter.setPeer(inputs.reporterEid, peer);

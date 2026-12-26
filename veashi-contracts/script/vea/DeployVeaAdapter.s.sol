@@ -10,13 +10,12 @@ import {VeaInputs} from "./VeaInputs.sol";
 /// SetupVeaAdapter points it at the VeaReporter.
 contract DeployVeaAdapter is VeaInputs {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireAdapterChain();
         _requireNotDeployed("veaAdapter");
         VeaAdapterInputs memory inputs = _veaAdapterInputs();
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         VeaAdapter adapter = new VeaAdapter(inputs.outbox, REPORTER_CHAIN_ID, deployer);
         vm.stopBroadcast();
 
@@ -32,8 +31,7 @@ contract DeployVeaAdapter is VeaInputs {
 /// @notice Points the VeaAdapter at the VeaReporter. Runs on the adapter chain after DeployVeaReporter.
 contract SetupVeaAdapter is DeploymentState {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireAdapterChain();
 
         VeaAdapter adapter = VeaAdapter(_loadAddress(".veaAdapter"));
@@ -48,7 +46,7 @@ contract SetupVeaAdapter is DeploymentState {
             return;
         }
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         adapter.setReporter(reporter);
         vm.stopBroadcast();
 

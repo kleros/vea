@@ -11,8 +11,7 @@ import {LZInputs, LZReporterInputs} from "./LZInputs.sol";
 /// Rerunnable: it sends only the calls whose value differs, and funding tops up to LZ_REPORTER_FUNDING.
 contract ConfigureLZReporter is LZInputs {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireReporterChain();
 
         LZReporterInputs memory inputs = _lzReporterInputs();
@@ -50,7 +49,7 @@ contract ConfigureLZReporter is LZInputs {
             );
         }
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         if (needGas) reporter.setGasLimit(inputs.gasLimit);
         if (needPeer) reporter.setPeer(inputs.adapterEid, peer);
         if (needEid) reporter.setEndpointIdByChainId(ADAPTER_CHAIN_ID, inputs.adapterEid);
@@ -85,6 +84,6 @@ contract ConfigureLZReporter is LZInputs {
         );
 
         (address token, uint256 quote) = _quote(reporter, ADAPTER_CHAIN_ID, adapter, "lz");
-        _fund(pk, reporter, token, quote, inputs.funding, "LZ_REPORTER_FUNDING");
+        _fund(reporter, token, quote, inputs.funding, "LZ_REPORTER_FUNDING");
     }
 }

@@ -191,6 +191,22 @@ abstract contract DeploymentState is Script {
         return uint32(value);
     }
 
+    /// @dev A required uint32 that may be 0 (a CCTP domain: 0 is Ethereum). Decimal digits only, parsed here rather than
+    /// by vm.envUint so an absent, blank, malformed (sign, space, hex, decimal point) or over-uint32 value reverts with
+    /// a message naming the key before the narrowing cast.
+    function _envUint32Required(string memory key) internal view returns (uint32) {
+        bytes memory digits = bytes(vm.envOr(key, string("")));
+        require(digits.length != 0, string.concat(key, " is unset"));
+        uint256 value;
+        for (uint256 i = 0; i < digits.length; i++) {
+            uint8 c = uint8(digits[i]);
+            require(c >= 0x30 && c <= 0x39, string.concat(key, " must be a decimal uint32 (digits only)"));
+            value = value * 10 + (c - 0x30);
+            require(value <= type(uint32).max, string.concat(key, " is above the uint32 maximum 4294967295"));
+        }
+        return uint32(value);
+    }
+
     /// @dev A CCIP chain selector: nonzero and within uint64, so a mistyped digit fails instead of wrapping.
     function _envSelector(string memory key) internal view returns (uint64) {
         uint256 value = _envUintRequired(key);
@@ -216,9 +232,11 @@ abstract contract DeploymentState is Script {
                                 ROLES
     //////////////////////////////////////////////////////////////*/
 
-    /// @dev The deployer a read-only check() classifies against: DEPLOYER_ADDRESS when set, so a governor signer needs
-    /// no key, else the DEPLOYER_KEY address. When both are set they must agree.
-    function _checkDeployer() internal view returns (address deployer) {
+    /// @dev The deployer every script deploys, governs and signs as: DEPLOYER_ADDRESS when set (a keystore, an
+    /// --unlocked anvil node, or a read-only check() by a governor signer), else the DEPLOYER_KEY address. When both
+    /// are set they must agree. A blank value counts as unset. With `_startDeployerBroadcast`, the only reader of
+    /// DEPLOYER_KEY in script/.
+    function _deployer() internal view returns (address deployer) {
         bool keySet = _envSet("DEPLOYER_KEY");
         if (_envSet("DEPLOYER_ADDRESS")) {
             deployer = vm.envAddress("DEPLOYER_ADDRESS");
@@ -230,20 +248,42 @@ abstract contract DeploymentState is Script {
                 );
             }
         } else {
-            require(keySet, "check() needs DEPLOYER_ADDRESS (or DEPLOYER_KEY)");
+            require(
+                keySet,
+                "no deployer: set DEPLOYER_KEY (raw key), or set DEPLOYER_ADDRESS and sign with forge --account, --keystore or --unlocked (README, Signing)"
+            );
             deployer = vm.addr(vm.envUint("DEPLOYER_KEY"));
         }
     }
 
+    /// @dev Starts the deployer's broadcast. With DEPLOYER_KEY set, forge signs with that raw key, as before. Without
+    /// it, the transactions come from DEPLOYER_ADDRESS and the forge wallet option of the broadcasting call signs them
+    /// (--account or --keystore, which must hold that address, or --unlocked on an anvil node); forge refuses before
+    /// sending when no loaded wallet holds it. Every script broadcasts through this, never vm.startBroadcast(pk).
+    function _startDeployerBroadcast() internal returns (address deployer) {
+        deployer = _deployer();
+        if (_rawKeySigns()) vm.startBroadcast(vm.envUint("DEPLOYER_KEY"));
+        else vm.startBroadcast(deployer);
+    }
+
+    /// @dev Which branch _startDeployerBroadcast takes: true when the raw DEPLOYER_KEY signs (set and not blank),
+    /// false when the broadcast sends as DEPLOYER_ADDRESS and forge's wallet option signs. A test can read it: in a
+    /// test both branches only set the sender, so the sender alone cannot tell them apart.
+    function _rawKeySigns() internal view returns (bool) {
+        return _envSet("DEPLOYER_KEY");
+    }
+
     /// @dev KEEPER_ADDRESS, or the deployer when unset. The keeper receives every withdrawal of a paid reporter.
-    function _resolveKeeper(address deployer) internal view returns (address keeper) {
+    /// `paid`: the reporter charges a fee (LayerZero, CCIP, deBridge, Axelar); only then is a deployer keeper noted.
+    function _resolveKeeper(address deployer, bool paid) internal view returns (address keeper) {
         if (!_envSet("KEEPER_ADDRESS")) {
             keeper = deployer;
         } else {
             keeper = vm.envAddress("KEEPER_ADDRESS");
             require(keeper != address(0), "KEEPER_ADDRESS is zero");
         }
-        if (keeper == deployer) {
+        // HandOver lets the deployer stay keeper of a reporter that charges no fee (Vea, CCTP).
+        if (paid && keeper == deployer) {
             console.log("keeper is the deployer: HandOver refuses unless NEW_KEEPER or KEEP_DEPLOYER_KEEPER is set");
         }
     }

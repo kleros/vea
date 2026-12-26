@@ -11,17 +11,16 @@ import {LZInputs, LZReporterInputs} from "./LZInputs.sol";
 /// exists, and funds it.
 contract DeployLZReporter is LZInputs, DispatcherCheck {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireReporterChain();
         _requireNotDeployed("lzReporter");
 
         LZReporterInputs memory inputs = _lzReporterInputs();
         address yaho = _resolveYaho(true);
-        address keeper = _resolveKeeper(deployer);
+        address keeper = _resolveKeeper(deployer, true);
         address dispatcher = _optionalDispatcher(yaho);
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         LayerZeroReporter reporter = new LayerZeroReporter(
             yaho,
             inputs.endpoint,

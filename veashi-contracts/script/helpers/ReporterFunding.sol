@@ -55,14 +55,7 @@ abstract contract ReporterFunding is DeploymentState {
     /// leaves the funding in a reporter the route file does not record, and its rerun funds the new reporter (README,
     /// Recovery: withdrawNative to the keeper). Refuses native funding when the reporter pays fees in an ERC20
     /// (`token` from `_quote`: a CCIP fee token, or a LayerZero EndpointV2Alt native token).
-    function _fund(
-        uint256 pk,
-        PaidReporter reporter,
-        address token,
-        uint256 quote,
-        uint256 funding,
-        string memory key
-    ) internal {
+    function _fund(PaidReporter reporter, address token, uint256 quote, uint256 funding, string memory key) internal {
         if (token != address(0)) {
             require(
                 funding == 0,
@@ -82,7 +75,7 @@ abstract contract ReporterFunding is DeploymentState {
 
         uint256 topUp = funding > address(reporter).balance ? funding - address(reporter).balance : 0;
         if (topUp > 0) {
-            vm.startBroadcast(pk);
+            _startDeployerBroadcast();
             (bool sent, ) = address(reporter).call{value: topUp}("");
             require(sent, string.concat(key, ": funding transfer failed"));
             vm.stopBroadcast();

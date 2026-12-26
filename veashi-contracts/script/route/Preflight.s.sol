@@ -9,13 +9,23 @@ import {DeBridgeInputs} from "../deBridge/DeBridgeInputs.sol";
 import {AxelarInputs} from "../axelar/AxelarInputs.sol";
 import {CCIPInputs} from "../ccip/CCIPInputs.sol";
 import {LZInputs} from "../layerZero/LZInputs.sol";
+import {CCTPInputs} from "../cctp/CCTPInputs.sol";
 
 /// @notice Checks every input of the selected bridges on one chain before deploy-route.sh broadcasts anything:
 /// the same env and chain checks the deploy scripts run, plus the route file (no selected bridge recorded yet), the
 /// Hashi reuse rules and, without hashi, the route's Yaho and the Yaru that serves it. It never broadcasts and never
 /// writes the route file. Run `reporter()` on the reporter chain and `adapter()` on the adapter chain, with
-/// ROUTE_BRIDGES set to a comma list of hashi, lz, vea, ccip, debridge, axelar.
-contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, AxelarInputs, CCIPInputs, LZInputs {
+/// ROUTE_BRIDGES set to a comma list of hashi, lz, vea, ccip, debridge, axelar, cctp.
+contract Preflight is
+    DispatcherCheck,
+    HashiInputs,
+    VeaInputs,
+    DeBridgeInputs,
+    AxelarInputs,
+    CCIPInputs,
+    LZInputs,
+    CCTPInputs
+{
     struct PreflightBridges {
         bool hashi;
         bool lz;
@@ -23,14 +33,17 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
         bool ccip;
         bool deBridge;
         bool axelar;
+        bool cctp;
     }
 
     function reporter() external view {
-        address deployer = vm.addr(vm.envUint("DEPLOYER_KEY"));
+        address deployer = _deployer();
+        console.log("deployer (every step signs as it):", deployer);
         _requireReporterChain();
         PreflightBridges memory bridges = _preflightBridges();
         _preflightRouteFile();
         _preflightNotDeployed(bridges);
+        _preflightRecordedContracts(true);
 
         if (bridges.lz) {
             _lzReporterInputs();
@@ -52,8 +65,13 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
             _axelarReporterInputs();
             console.log("OK axelar reporter inputs");
         }
+        if (bridges.cctp) {
+            _cctpReporterInputs();
+            console.log("OK cctp reporter inputs");
+        }
 
-        _resolveKeeper(deployer);
+        // The keeper note concerns the reporters that charge a fee (HandOver lets the deployer keep a Vea or CCTP one).
+        _resolveKeeper(deployer, bridges.lz || bridges.ccip || bridges.deBridge || bridges.axelar);
 
         // The Yaho the reporters will accept: the existing one, or none yet when --hashi deploys it.
         address yaho = _tryResolveYaho();
@@ -92,6 +110,7 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
         PreflightBridges memory bridges = _preflightBridges();
         _preflightRouteFile();
         _preflightNotDeployed(bridges);
+        _preflightRecordedContracts(false);
 
         if (bridges.lz) {
             _lzAdapterInputs();
@@ -112,6 +131,10 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
         if (bridges.axelar) {
             _axelarAdapterInputs();
             console.log("OK axelar adapter inputs");
+        }
+        if (bridges.cctp) {
+            _cctpAdapterInputs();
+            console.log("OK cctp adapter inputs");
         }
 
         if (bridges.hashi) {
@@ -158,12 +181,13 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
             else if (name == keccak256("ccip")) bridges.ccip = true;
             else if (name == keccak256("debridge")) bridges.deBridge = true;
             else if (name == keccak256("axelar")) bridges.axelar = true;
+            else if (name == keccak256("cctp")) bridges.cctp = true;
             else {
                 revert(
                     string.concat(
                         "ROUTE_BRIDGES: unknown bridge '",
                         names[i],
-                        "' (expected hashi, lz, vea, ccip, debridge, axelar)"
+                        "' (expected hashi, lz, vea, ccip, debridge, axelar, cctp)"
                     )
                 );
             }
@@ -180,6 +204,7 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
         found = _preflightRecorded(found, b.ccip, "ccipReporter", "ccipAdapter");
         found = _preflightRecorded(found, b.deBridge, "deBridgeReporter", "deBridgeAdapter");
         found = _preflightRecorded(found, b.axelar, "axelarReporter", "axelarAdapter");
+        found = _preflightRecorded(found, b.cctp, "cctpReporter", "cctpAdapter");
         if (bytes(found).length == 0) return;
         revert(
             string.concat(
@@ -206,6 +231,51 @@ contract Preflight is DispatcherCheck, HashiInputs, VeaInputs, DeBridgeInputs, A
         if (r != address(0)) found = string.concat(found, "\n  ", reporterKey, " ", vm.toString(r));
         if (a != address(0)) found = string.concat(found, "\n  ", adapterKey, " ", vm.toString(a));
         return found;
+    }
+
+    /// @dev The contracts this side of the route file already records, of every bridge (selected or not): each
+    /// `<bridge>Reporter` (reporter side) or `<bridge>Adapter` (adapter side) must have code on this chain, and no
+    /// address may be recorded under two keys of this side (Yaho with the reporters; Hashi and Yaru with the adapters).
+    /// A fork rehearsal writes the live route file's name with plausible addresses that do not exist on the live
+    /// chain, and a later run would deploy at those addresses and record them under a second key. The same address on
+    /// both sides is allowed: the deployer's nonces collide across chains.
+    function _preflightRecordedContracts(bool reporterSide) private view {
+        string[7] memory keys = reporterSide
+            ? [
+                "yaho",
+                "lzReporter",
+                "veaReporter",
+                "ccipReporter",
+                "deBridgeReporter",
+                "axelarReporter",
+                "cctpReporter"
+            ]
+            : ["yaru", "lzAdapter", "veaAdapter", "ccipAdapter", "deBridgeAdapter", "axelarAdapter", "cctpAdapter"];
+        string[8] memory all;
+        address[8] memory recorded;
+        for (uint256 i = 0; i < keys.length; i++) all[i] = keys[i];
+        all[7] = reporterSide ? "" : "hashi";
+        for (uint256 i = 0; i < all.length; i++) {
+            if (bytes(all[i]).length == 0) continue;
+            recorded[i] = _stateAddressOrZero(string.concat(".", all[i]));
+            if (recorded[i] == address(0)) continue;
+            if (i > 0 && i < keys.length) _requireCode(string.concat(all[i], " (route file)"), recorded[i]);
+            for (uint256 j = 0; j < i; j++) {
+                require(
+                    recorded[j] != recorded[i],
+                    string.concat(
+                        _statePath(),
+                        " records ",
+                        vm.toString(recorded[i]),
+                        " under both ",
+                        all[j],
+                        " and ",
+                        all[i],
+                        ": one contract cannot be both; correct the route file (a fork rehearsal's file?) before any run"
+                    )
+                );
+            }
+        }
     }
 
     /// @dev Reverts on a route file the scripts would refuse (pre-#529 or another stateVersion).

@@ -8,14 +8,13 @@ import "../helpers/DeploymentState.sol";
 contract DeployLightbulb is DeploymentState {
     function run() external {
         // start broadcasting as your deployer
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
         uint256 sourceChainId = vm.envUint("REPORTER_CHAIN_ID");
         address yaru = vm.envOr("YARU_ADDRESS", address(0));
         if (yaru == address(0)) yaru = _loadAddress(".yaru");
         address switchAddress = _loadAddress(".switch");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         Lightbulb lightbulb = new Lightbulb(deployer, yaru, switchAddress, sourceChainId);
         _updateLocal("lightbulb", address(lightbulb));
 
