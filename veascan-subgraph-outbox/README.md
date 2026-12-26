@@ -2,14 +2,7 @@
 
 ## Deployments
 
-### Sepolia (hosted service)
-
-- [Subgraph explorer](https://thegraph.com/studio/subgraph/veascan-outbox-arb-sep-devnet/)
-- [Subgraph endpoints](https://api.studio.thegraph.com/query/67213/veascan-outbox-arb-sep-devnet/version/latest)
-
-## Chiado (GoldSky)
-
-- [Subgraph endpoint](https://api.goldsky.com/api/public/project_clh3hizxpga0j49w059761yga/subgraphs/kleros-veascan-outbox-chiado/latest/gn)
+The endpoints VeaScan queries are in [veascan-web/.env.public](../veascan-web/.env.public). The Sepolia and Chiado outbox subgraphs it names no longer exist and have to be deployed again.
 
 ## Build
 
