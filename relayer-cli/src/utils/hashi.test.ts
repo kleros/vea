@@ -17,6 +17,7 @@ import { HashiExecutionStatus, HashiMessage, HashiMessageExecutionVars } from ".
 import { readPendingMessages, updateHashiStateFile } from "./hashiHelpers/stateFile";
 import { ALREADY_EXECUTED_DATA, fixtures, fromNodeError, nodeBodies, yaruStaticCall } from "../tests/revert/fixtures";
 import { YAHO, dispatchedLog, dispatchedMessage, fakeFileSystem, logScanProvider } from "../tests/hashi/dispatchedLogs";
+import { withChainLock } from "./chainLock";
 
 class MockEmitter extends EventEmitter {
   emit(event: string | symbol, ...args: any[]): boolean {
@@ -1038,6 +1039,49 @@ describe("hashi", () => {
           expect(emit).toHaveBeenCalledWith(BotEvents.HASHI_BATCH_TXN, "0xmined", 3);
         });
 
+        it("should wait for another route's transaction on the same target chain before sending", async () => {
+          // Every route signs with one key: two sends on one chain at once could take the same nonce
+          const { yaru, send } = scriptedYaru(async () => okTx());
+          let releaseOther!: () => void;
+          const other = withChainLock(targetChainId, () => new Promise<void>((resolve) => (releaseOther = resolve)));
+
+          const sending = executeBatchOnHashi(
+            sourceChainId,
+            targetChainId,
+            three().map((r) => r.message),
+            mockEmitter,
+            yaru
+          );
+          await new Promise((resolve) => setImmediate(resolve));
+          expect(send).not.toHaveBeenCalled();
+
+          releaseOther();
+          await other;
+          await sending;
+          expect(sentNonces(send)).toEqual([[3n, 4n, 5n]]);
+        });
+
+        it("should not wait for a transaction going out on another chain", async () => {
+          const { yaru, send } = scriptedYaru(async () => okTx());
+          let releaseOther!: () => void;
+          const other = withChainLock(
+            targetChainId + 1,
+            () => new Promise<void>((resolve) => (releaseOther = resolve))
+          );
+
+          await executeBatchOnHashi(
+            sourceChainId,
+            targetChainId,
+            three().map((r) => r.message),
+            mockEmitter,
+            yaru
+          );
+
+          expect(sentNonces(send)).toEqual([[3n, 4n, 5n]]);
+          releaseOther();
+          await other;
+        });
+
         it("should drop a single whose own transaction is mined and reverts, and keep sending the rest", async () => {
           const emitter = new MockEmitter();
           const emit = jest.spyOn(emitter, "emit");
@@ -1579,6 +1623,57 @@ describe("hashi", () => {
 
       expect(provider.getLogs.mock.calls[0][0].fromBlock).toBe(fromBlock + 1);
       expect(txns.map((tx) => tx.blockNumber)).toEqual([fromBlock + 1]);
+    });
+
+    it("should keep the chunks already scanned when a later getLogs fails, and emit where it stopped", async () => {
+      const provider = logScanProvider(fromBlock + 5 * chunkSize, routeLogs(2, fromBlock + 1), dispatchTs);
+      const scanLogs = provider.getLogs.getMockImplementation()!;
+      const failure = new Error("rate limited");
+      provider.getLogs.mockImplementation(async (filter) => {
+        if (filter.fromBlock > fromBlock + 2 * chunkSize) throw failure;
+        return scanLogs(filter);
+      });
+      const emit = jest.spyOn(mockEmitter, "emit");
+
+      try {
+        const { txns, toBlock } = await scan(provider);
+
+        expect(txns.map((tx) => tx.blockNumber)).toEqual([fromBlock + 1, fromBlock + 2]);
+        expect(toBlock).toBe(fromBlock + 2 * chunkSize);
+        expect(provider.getLogs).toHaveBeenCalledTimes(3);
+        expect(emit).toHaveBeenCalledWith(
+          BotEvents.INDEXING_STOPPED,
+          sourceChainId,
+          targetChainId,
+          fromBlock + 2 * chunkSize,
+          failure
+        );
+      } finally {
+        emit.mockRestore();
+      }
+    });
+
+    it("should keep the chunks already scanned when a block timestamp read fails in a later chunk", async () => {
+      const logs = [...routeLogs(1, fromBlock + 1), ...routeLogs(1, fromBlock + chunkSize + 1)];
+      const provider = logScanProvider(fromBlock + 5 * chunkSize, logs, dispatchTs);
+      const readBlock = provider.getBlock.getMockImplementation()!;
+      provider.getBlock.mockImplementation(async (tag) => {
+        if (tag === fromBlock + chunkSize + 1) throw new Error("timeout");
+        return readBlock(tag);
+      });
+
+      const { txns, toBlock } = await scan(provider);
+
+      expect(txns.map((tx) => tx.blockNumber)).toEqual([fromBlock + 1]);
+      expect(toBlock).toBe(fromBlock + chunkSize);
+    });
+
+    it("should throw when the first getLogs fails, so the checkpoint stays where it was", async () => {
+      const provider = logScanProvider(fromBlock + 5 * chunkSize, routeLogs(2, fromBlock + 1), dispatchTs);
+      provider.getLogs.mockRejectedValueOnce(new Error("rate limited"));
+
+      await expect(scan(provider)).rejects.toThrow("rate limited");
+      expect(provider.getLogs).toHaveBeenCalledTimes(1);
     });
 
     it("should skip messages for another target chain and logs from another address", async () => {

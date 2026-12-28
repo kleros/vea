@@ -1,0 +1,63 @@
+name: Bots Testing
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - master
+      - dev
+  # No path filter: the bots import the contracts' generated types and deployments,
+  # and a job that can be skipped could not be made a required check.
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test ${{ matrix.bot }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        bot:
+          - validator-cli
+          - relayer-cli
+    steps:
+      - name: Harden Runner
+        uses: step-security/harden-runner@4d991eb9b905ef189e4c376166672c3f2f230481 # v2.11.0
+        with:
+          egress-policy: audit
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      # Node from the root package.json Volta pin.
+      - name: Setup Node.js environment
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a # v4.2.0
+        with:
+          node-version-file: package.json
+
+      # Yarn from the root package.json packageManager field.
+      - name: Enable Corepack
+        run: corepack enable
+
+      # Neither the compilation nor the tests need a package install script (--mode=skip-build).
+      - name: Install workspace dependencies
+        run: yarn install --immutable --mode=skip-build
+        env:
+          HUSKY: 0
+
+      # The bots import contracts/typechain-types, which is generated and not committed.
+      - name: Generate the contract types
+        run: yarn workspace @kleros/vea-contracts build
+
+      - name: Run the tests
+        run: yarn workspace @kleros/vea-${{ matrix.bot }} test
+        env:
+          # relayer-cli refuses to start without these. The tests mock the providers and the wallet,
+          # so they only have to be present: .invalid never resolves, and the key is not a key.
+          RPC_ARBITRUM_SEPOLIA: https://arbitrum-sepolia.invalid
+          RPC_SEPOLIA: https://sepolia.invalid
+          RPC_CHIADO: https://chiado.invalid
+          PRIVATE_KEY: not-a-key

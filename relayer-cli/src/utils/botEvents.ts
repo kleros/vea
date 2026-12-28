@@ -29,6 +29,7 @@ export enum BotEvents {
   HASHI_MESSAGE_FAILING = "hashi_message_failing",
   HASHI_BATCH_FAILED = "hashi_batch_failed",
   INDEXING = "indexing",
+  INDEXING_STOPPED = "indexing_stopped",
   ENVIO_INDEXING = "envio_indexing",
   ENVIO_FAILED = "envio_failed",
   ROUTE_FAILED = "route_failed",

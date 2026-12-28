@@ -1,8 +1,10 @@
 import { EventEmitter } from "node:events";
 import { makeError } from "ethers";
+import { VeaOutboxArbToEth__factory } from "../../../contracts/typechain-types";
 import { relay, relayAllFrom, relayBatch } from "./relay";
 import { BotEvents } from "./botEvents";
 import { ExecutionError } from "./errors";
+import { withChainLock } from "./chainLock";
 import { fixtures } from "../tests/revert/fixtures";
 
 const { T1, T2, T3, R1, R3 } = fixtures;
@@ -44,6 +46,21 @@ const failingAt = (failingNonce: number, error: unknown) =>
 // The nonces a staticCall mock was called with, in order
 const staticCallNonces = (staticCall: jest.Mock) => staticCall.mock.calls.map((call: any[]) => call[1]);
 
+// The outbox's real ABI, so that a test reads the call the way the contract does
+const outboxInterface = VeaOutboxArbToEth__factory.createInterface();
+const readSendMessage = (callData: string) => {
+  const { _proof, _msgId, _to, _from, _message } = outboxInterface.decodeFunctionData("sendMessage", callData);
+  return { proof: [..._proof], nonce: Number(_msgId), to: _to, from: _from, data: _message };
+};
+
+// A message with a different value in every field, so that two swapped fields show
+const MESSAGE = {
+  proof: [`0x${"11".repeat(32)}`, `0x${"22".repeat(32)}`],
+  to: `0x${"33".repeat(20)}`,
+  from: `0x${"44".repeat(20)}`,
+  data: "0xc0ffee",
+};
+
 class MockEmitter extends EventEmitter {
   emit(event: string | symbol, ...args: any[]): boolean {
     // Prevent console logs for BotEvents during tests
@@ -58,6 +75,7 @@ describe("relay", () => {
   describe("relayBatch", () => {
     let mockEmitter = new MockEmitter();
     const veaOutboxAddress = "0x123";
+    const batcherAddress = "0xBatcher";
     const network = "testing" as any;
     const targetChainId = 1;
     const nonce = 0;
@@ -77,7 +95,7 @@ describe("relay", () => {
 
     beforeEach(() => {
       fetchBridgeConfig = jest.fn().mockReturnValue({
-        batcherAddress: veaOutboxAddress,
+        batcherAddress,
         veaContracts: {
           [network]: {
             veaInbox: { address: "0xInbox", abi: ["dummyInboxAbi"] },
@@ -139,9 +157,39 @@ describe("relay", () => {
       expect(updatedNonce).toBe(0);
     });
 
-    it("should relay a single message", async () => {
-      fetchCount.mockResolvedValue(1);
+    it("should relay a single message with its own proof, nonce, receiver, sender and data", async () => {
+      fetchCount.mockResolvedValue(5);
+      fetchProofAtCount.mockResolvedValue(MESSAGE.proof);
+      fetchMessageDataToRelay.mockResolvedValue([MESSAGE.to, MESSAGE.from, MESSAGE.data]);
+      veaOutboxMock.interface = outboxInterface;
       const updatedNonce = await relayBatch({
+        targetChainId,
+        network,
+        nonce: 4,
+        maxBatchSize,
+        emitter: mockEmitter,
+        fetchBridgeConfig,
+        fetchCount,
+        fetchVeaOutbox,
+        fetchProofAtCount,
+        fetchMessageDataToRelay,
+        fetchBatcher,
+      });
+      expect(mockBatchSend).toHaveBeenCalledTimes(1);
+      // With an estimated gas of 500000, the computed gasLimit is (500000 * 120)/100 = 600000.
+      expect(mockBatchSend).toHaveBeenCalledWith([veaOutboxAddress], [0], [expect.any(String)], { gasLimit: 600000 });
+      expect(readSendMessage(mockBatchSend.mock.calls[0][2][0])).toEqual({ ...MESSAGE, nonce: 4 });
+      expect(fetchBatcher).toHaveBeenCalledWith(batcherAddress, expect.anything(), expect.anything());
+      expect(fetchProofAtCount).toHaveBeenCalledWith(targetChainId, 4, 5, "0xInbox", network);
+      expect(fetchMessageDataToRelay).toHaveBeenCalledWith(targetChainId, "0xInbox", 4, network);
+      expect(updatedNonce).toBe(5);
+    });
+
+    it("should wait for another route's transaction on the same chain before sending", async () => {
+      // Every route signs with one key: two sends on one chain at once could take the same nonce
+      let releaseOther!: () => void;
+      const other = withChainLock(targetChainId, () => new Promise<void>((resolve) => (releaseOther = resolve)));
+      const relaying = relayBatch({
         targetChainId,
         network,
         nonce,
@@ -154,10 +202,16 @@ describe("relay", () => {
         fetchMessageDataToRelay,
         fetchBatcher,
       });
+
+      for (let i = 0; i < 5; i++) await new Promise((resolve) => setImmediate(resolve));
+      expect(veaOutboxMock.sendMessage.staticCall).toHaveBeenCalled();
+      expect(mockBatchSend.estimateGas).not.toHaveBeenCalled();
+      expect(mockBatchSend).not.toHaveBeenCalled();
+
+      releaseOther();
+      await other;
+      await expect(relaying).resolves.toBe(1);
       expect(mockBatchSend).toHaveBeenCalledTimes(1);
-      // With an estimated gas of 500000, the computed gasLimit is (500000 * 120)/100 = 600000.
-      expect(mockBatchSend).toHaveBeenCalledWith([veaOutboxAddress], [0], ["callData_0"], { gasLimit: 600000 });
-      expect(updatedNonce).toBe(1);
     });
 
     it("should relay multiple messages in a single batch", async () => {
@@ -945,6 +999,21 @@ describe("relay", () => {
       };
     });
 
+    it("sends the message with its own proof, nonce, receiver, sender and data", async () => {
+      const sendMessage = jest.fn().mockResolvedValue({ wait: mockWait });
+      deps.fetchVeaOutbox.mockReturnValue({ sendMessage });
+      deps.fetchProofAtCount.mockResolvedValue(MESSAGE.proof);
+      deps.fetchMessageDataToRelay.mockResolvedValue([MESSAGE.to, MESSAGE.from, MESSAGE.data]);
+      await relay(1, 2, network, emitter, deps);
+
+      expect(sendMessage).toHaveBeenCalledTimes(1);
+      const callData = outboxInterface.encodeFunctionData("sendMessage", sendMessage.mock.calls[0] as any);
+      expect(readSendMessage(callData)).toEqual({ ...MESSAGE, nonce: 2 });
+      expect(deps.fetchVeaOutbox).toHaveBeenCalledWith("0x123", expect.anything(), expect.anything(), 1, network);
+      expect(deps.fetchProofAtCount).toHaveBeenCalledWith(1, 2, 5, "0xInbox", network);
+      expect(deps.fetchMessageDataToRelay).toHaveBeenCalledWith(1, "0xInbox", 2, network);
+    });
+
     it("waits for 1 confirmation for at most 5 minutes", async () => {
       await relay(1, 2, network, emitter, deps);
       expect(mockWait).toHaveBeenCalledWith(1, 300000);
@@ -952,7 +1021,9 @@ describe("relay", () => {
 
     it("rejects with ExecutionError when the wait times out", async () => {
       mockWait.mockRejectedValue(waitTimeout);
-      await expect(relay(1, 2, network, emitter, deps)).rejects.toBeInstanceOf(ExecutionError);
+      const error = await relay(1, 2, network, emitter, deps).catch((e) => e);
+      expect(error).toBeInstanceOf(ExecutionError);
+      expect(error.cause).toBe(waitTimeout);
     });
   });
 });
