@@ -87,13 +87,13 @@ jobs:
             && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
             # Without rename detection, a file moved between the bots counts for both. Files only
             # the tests use never change what a bot does; contracts/src/test does count, because
-            # it is compiled into the typechain types.
-            changed=$(git diff --no-renames --name-only "$BEFORE" "$GITHUB_SHA" -- . \
+            # it is compiled into the typechain types. -z keeps git from quoting unusual names.
+            changed=$(git diff --no-renames --name-only -z "$BEFORE" "$GITHUB_SHA" -- . \
               ':(exclude,glob)**/*.test.ts' \
               ':(exclude,glob)*/jest.*.ts' \
               ':(exclude)contracts/test' \
               ':(exclude)relayer-cli/src/tests' \
-              ':(exclude)validator-cli/src/testUtils')
+              ':(exclude)validator-cli/src/testUtils' | tr '\0' '\n')
             printf 'Changed files, without tests:\n%s\n' "$changed"
             if grep -qE "$shared" <<<"$changed"; then
               pick=$all
