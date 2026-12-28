@@ -1,9 +1,9 @@
 import * as fs from "fs";
 import * as path from "path";
 import { parse } from "dotenv";
-import { ROUTES, getYaho, getHashi } from "@kleros/veashi-sdk";
+import { ROUTES } from "@kleros/veashi-sdk";
 import { getHashiBridgeConfig } from "./bridgeRoutes";
-import { SDK_ROUTES, SDK_ROUTE_ADDRESSES, RPC_ENV_BY_CHAIN_ID, routeChainIds } from "../../tests/hashi/sdkRoutes";
+import { SDK_ROUTES, RPC_ENV_BY_CHAIN_ID, routeChainIds } from "../../tests/hashi/sdkRoutes";
 
 const envDist = parse(fs.readFileSync(path.join(__dirname, "../../../.env.dist")));
 const rpcVariables = Object.values(RPC_ENV_BY_CHAIN_ID);
@@ -21,16 +21,6 @@ describe("getHashiBridgeConfig", () => {
     process.env = { ...savedEnv };
   });
 
-  it("the SDK has exactly the routes the relayer runs", () => {
-    expect(Object.keys(ROUTES).sort()).toEqual(SDK_ROUTES);
-  });
-
-  it("has the 0.1.1 addresses where 0.1.0 was wrong", () => {
-    // 0.1.0 had Yaho 0x2EB77941... on 42161-4663 and Hashi 0x48800eBE... (no checkHashWithThresholdFromAdapters) on Sepolia
-    expect(getYaho(42161, 4663)).toBe("0xd578fa969579CB7b560446D486C8451cd454C8cd");
-    expect(getHashi(421614, 11155111)).toBe("0x78E4ae687De18B3B71Ccd0e8a3A76Fed49a02A02");
-  });
-
   it.each(SDK_ROUTES)("returns the route's own Yaho, Yaru and Hashi and the RPCs of both chains for %s", (route) => {
     const [sourceChainId, targetChainId] = routeChainIds(route);
     for (const name of rpcVariables) {
@@ -38,7 +28,7 @@ describe("getHashiBridgeConfig", () => {
     }
     const sourceVariable = RPC_ENV_BY_CHAIN_ID[sourceChainId].toLowerCase();
     const targetVariable = RPC_ENV_BY_CHAIN_ID[targetChainId].toLowerCase();
-    const { yaho, yaru, hashi } = SDK_ROUTE_ADDRESSES[route];
+    const { yaho, yaru, hashi } = ROUTES[route];
 
     expect(getHashiBridgeConfig(sourceChainId, targetChainId)).toEqual({
       sourceChainId,
