@@ -85,8 +85,16 @@ jobs:
           shared='^(contracts/|package\.json$|yarn\.lock$|\.yarnrc\.yml$|\.yarn/releases/|\.dockerignore$|\.github/workflows/publish-docker\.yml$)'
           if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" = refs/heads/dev ] \
             && git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
-            changed=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
-            printf 'Changed files:\n%s\n' "$changed"
+            # Without rename detection, a file moved between the bots counts for both. Files only
+            # the tests use never change what a bot does; contracts/src/test does count, because
+            # it is compiled into the typechain types.
+            changed=$(git diff --no-renames --name-only "$BEFORE" "$GITHUB_SHA" -- . \
+              ':(exclude,glob)**/*.test.ts' \
+              ':(exclude,glob)*/jest.*.ts' \
+              ':(exclude)contracts/test' \
+              ':(exclude)relayer-cli/src/tests' \
+              ':(exclude)validator-cli/src/testUtils')
+            printf 'Changed files, without tests:\n%s\n' "$changed"
             if grep -qE "$shared" <<<"$changed"; then
               pick=$all
             else
