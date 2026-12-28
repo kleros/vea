@@ -10,6 +10,7 @@ import {LayerZeroAdapter} from "../src/adapters/layerZero/LayerZeroAdapter.sol";
 import {DeBridgeAdapter} from "../src/adapters/deBridge/DeBridgeAdapter.sol";
 import {AxelarAdapter} from "../src/adapters/axelar/AxelarAdapter.sol";
 import {VeaAdapter} from "../src/adapters/vea/VeaAdapter.sol";
+import {CCTPAdapter} from "../src/adapters/cctp/CCTPAdapter.sol";
 import {DeBridgeReporter} from "../src/adapters/deBridge/DeBridgeReporter.sol";
 import {VeashiTestBase} from "./utils/VeashiTestBase.sol";
 import "./utils/Mocks.sol";
@@ -21,6 +22,7 @@ contract RolesTest is VeashiTestBase {
     DeBridgeAdapter internal deBridgeAdapter;
     AxelarAdapter internal axelarAdapter;
     VeaAdapter internal veaAdapter;
+    CCTPAdapter internal cctpAdapter;
 
     function setUp() public override {
         super.setUp();
@@ -29,6 +31,7 @@ contract RolesTest is VeashiTestBase {
         deBridgeAdapter = new DeBridgeAdapter(address(deBridgeGate), governor);
         axelarAdapter = new AxelarAdapter(address(axelarGateway), governor);
         veaAdapter = new VeaAdapter(makeAddr("veaOutbox"), STORY, governor);
+        cctpAdapter = new CCTPAdapter(address(cctpTransmitter), governor);
     }
 
     /// @dev `keeper` and `stranger` revert with `GovernorOnly()`, then the governor succeeds.
@@ -75,23 +78,25 @@ contract RolesTest is VeashiTestBase {
     }
 
     /// @dev Every reporter and adapter.
-    function _governedContracts() internal view returns (address[10] memory) {
+    function _governedContracts() internal view returns (address[12] memory) {
         return [
             address(ccipReporter),
             address(lzReporter),
             address(deBridgeReporter),
             address(axelarReporter),
             address(veaReporter),
+            address(cctpReporter),
             address(ccipAdapter),
             address(lzAdapter),
             address(deBridgeAdapter),
             address(axelarAdapter),
-            address(veaAdapter)
+            address(veaAdapter),
+            address(cctpAdapter)
         ];
     }
 
     function test_RowGovernor_ChangeGovernorOnEveryContract() public {
-        address[10] memory targets = _governedContracts();
+        address[12] memory targets = _governedContracts();
         address newGovernor = makeAddr("newGovernor");
         for (uint256 i = 0; i < targets.length; i++) {
             _assertGovernorOnly(targets[i], abi.encodeCall(Governed.changeGovernor, (newGovernor)));
@@ -107,7 +112,7 @@ contract RolesTest is VeashiTestBase {
 
     /// A zero governor would lock the contract (and, on the LayerZero contracts, hand the OZ owner to address(0)).
     function test_ChangeGovernorRejectsZeroOnEveryContract() public {
-        address[10] memory targets = _governedContracts();
+        address[12] memory targets = _governedContracts();
         for (uint256 i = 0; i < targets.length; i++) {
             vm.prank(governor);
             vm.expectRevert(Governed.ZeroGovernor.selector);
@@ -157,6 +162,19 @@ contract RolesTest is VeashiTestBase {
             abi.encodeCall(deBridgeAdapter.setChainIdByDeBridgeChainId, (STORY_DEBRIDGE_ID, STORY))
         );
         assertEq(deBridgeAdapter.chainIds(STORY_DEBRIDGE_ID), STORY);
+        _assertGovernorOnly(address(cctpReporter), abi.encodeCall(cctpReporter.setDomainByChainId, (10, 2)));
+        (uint32 domain, bool isSet) = cctpReporter.domains(10);
+        assertEq(domain, 2);
+        assertTrue(isSet);
+        _assertGovernorOnly(address(cctpReporter), abi.encodeCall(cctpReporter.unsetDomainByChainId, (10)));
+        (, isSet) = cctpReporter.domains(10);
+        assertFalse(isSet);
+    }
+
+    /// The CCTP finality is the governor's alone: the keeper cannot move it.
+    function test_RowGovernor_CCTPMinFinalityThreshold() public {
+        _assertGovernorOnly(address(cctpReporter), abi.encodeCall(cctpReporter.setMinFinalityThreshold, (1000)));
+        assertEq(cctpReporter.minFinalityThreshold(), 1000);
     }
 
     function test_RowGovernor_FeeTokenAndRefundAddress() public {
@@ -191,6 +209,19 @@ contract RolesTest is VeashiTestBase {
         assertEq(axelarAdapter.chainIds(keccak256("story")), STORY);
         _assertGovernorOnly(address(veaAdapter), abi.encodeCall(veaAdapter.setReporter, (reporter)));
         assertEq(veaAdapter.REPORTER(), reporter);
+        _assertGovernorOnly(
+            address(cctpAdapter),
+            abi.encodeCall(cctpAdapter.setReporterByChain, (STORY, STORY_CCTP_DOMAIN, reporter, 2000))
+        );
+        (uint256 chainId, bytes32 enabled, ) = cctpAdapter.sources(STORY_CCTP_DOMAIN);
+        assertEq(chainId, STORY);
+        assertEq(enabled, bytes32(uint256(uint160(reporter))));
+        _assertGovernorOnly(
+            address(cctpAdapter),
+            abi.encodeCall(cctpAdapter.unsetReporterByDomain, (STORY_CCTP_DOMAIN))
+        );
+        (chainId, , ) = cctpAdapter.sources(STORY_CCTP_DOMAIN);
+        assertEq(chainId, 0);
     }
 
     // ---------- Row 2: governor, or keeper within the guardrails ----------
@@ -300,15 +331,31 @@ contract RolesTest is VeashiTestBase {
         vm.stopPrank();
     }
 
+    /// CCTP charges no fee: no withdraw, and no `receive()` to take native value.
+    function test_CCTPReporterHasNoWithdraw() public {
+        // A balance, so a withdraw that refuses an empty reporter cannot pass for no withdraw.
+        vm.deal(address(cctpReporter), 1 ether);
+        vm.startPrank(governor);
+        (bool success, ) = address(cctpReporter).call(abi.encodeCall(PaidReporter.withdrawNative, (0)));
+        assertFalse(success);
+        (success, ) = address(cctpReporter).call(abi.encodeCall(PaidReporter.withdrawToken, (IERC20(address(0)), 0)));
+        assertFalse(success);
+        vm.deal(governor, 1);
+        (success, ) = address(cctpReporter).call{value: 1}("");
+        assertFalse(success);
+        vm.stopPrank();
+    }
+
     // ---------- PRD 4.5: adapters have a governor and no keeper ----------
 
     function test_AdaptersHaveNoKeeper() public {
-        address[5] memory targets = [
+        address[6] memory targets = [
             address(ccipAdapter),
             address(lzAdapter),
             address(deBridgeAdapter),
             address(axelarAdapter),
-            address(veaAdapter)
+            address(veaAdapter),
+            address(cctpAdapter)
         ];
         for (uint256 i = 0; i < targets.length; i++) {
             assertEq(Governed(targets[i]).governor(), governor);

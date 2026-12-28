@@ -7,15 +7,14 @@ import {DeBridgeInputs} from "./DeBridgeInputs.sol";
 
 contract DeployDeBridgeAdapter is DeBridgeInputs {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireAdapterChain();
         _requireNotDeployed("deBridgeAdapter");
 
         DeBridgeAdapterInputs memory inputs = _deBridgeAdapterInputs();
         address reporter = _loadAddress(".deBridgeReporter");
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         DeBridgeAdapter adapter = new DeBridgeAdapter(inputs.gate, deployer);
         // The CallProxy reports the source by deBridge id; the reporter is enabled under the EVM id.
         adapter.setChainIdByDeBridgeChainId(inputs.reporterDeBridgeChainId, REPORTER_CHAIN_ID);

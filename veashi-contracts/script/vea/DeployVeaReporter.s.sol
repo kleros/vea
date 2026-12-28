@@ -11,8 +11,7 @@ import {VeaInputs} from "./VeaInputs.sol";
 /// fee, so the reporter needs no funding.
 contract DeployVeaReporter is VeaInputs, DispatcherCheck {
     function run() external {
-        uint256 pk = vm.envUint("DEPLOYER_KEY");
-        address deployer = vm.addr(pk);
+        address deployer = _deployer();
         _requireReporterChain();
         _requireNotDeployed("veaReporter");
         VeaReporterInputs memory inputs = _veaReporterInputs();
@@ -20,10 +19,10 @@ contract DeployVeaReporter is VeaInputs, DispatcherCheck {
         address adapter = _loadAddress(".veaAdapter");
         require(adapter != address(0), "veaAdapter is zero in deployment state");
         address yaho = _resolveYaho(true);
-        address keeper = _resolveKeeper(deployer);
+        address keeper = _resolveKeeper(deployer, false);
         address dispatcher = _optionalDispatcher(yaho);
 
-        vm.startBroadcast(pk);
+        _startDeployerBroadcast();
         VeaReporter reporter = new VeaReporter(
             yaho,
             IVeaInbox(inputs.inbox),
