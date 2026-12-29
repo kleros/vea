@@ -2,7 +2,7 @@
 
 ## Deployments
 
-- https://thegraph.com/hosted-service/subgraph/shotaronowhere/vea-inbox-arbitrum
+None. The relayer reads from [envio-indexer](../envio-indexer/README.md).
 
 ## Build
 
