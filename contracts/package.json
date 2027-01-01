@@ -90,7 +90,7 @@
     "hardhat-deploy-ethers": "^0.4.2",
     "hardhat-deploy-tenderly": "^0.2.1",
     "hardhat-gas-reporter": "^2.3.0",
-    "hardhat-tracer": "^3.2.1",
+    "hardhat-tracer": "^3.4.0",
     "hardhat-watcher": "^2.5.0",
     "json-schema": "^0.4.0",
     "mocha": "^10.2.0",
