@@ -5044,7 +5044,7 @@ __metadata:
     "@nomicfoundation/hardhat-chai-matchers": "npm:^2.1.0"
     "@nomicfoundation/hardhat-ethers": "npm:^3.1.0"
     "@nomicfoundation/hardhat-network-helpers": "npm:^1.1.0"
-    "@nomiclabs/hardhat-solhint": "npm:^4.1.0"
+    "@nomiclabs/hardhat-solhint": "npm:^5.0.0"
     "@openzeppelin/contracts": "npm:^5.2.0"
     "@typechain/ethers-v6": "npm:^0.5.1"
     "@typechain/hardhat": "npm:^9.1.0"
@@ -5785,14 +5785,10 @@ __metadata:
   languageName: node
   linkType: hard
 
-"@nomiclabs/hardhat-solhint@npm:^4.1.0":
-  version: 4.1.0
-  resolution: "@nomiclabs/hardhat-solhint@npm:4.1.0"
-  dependencies:
-    solhint: "npm:~5.0.2"
-  peerDependencies:
-    hardhat: ^2.26.0
-  checksum: 10/c391d3ed2d9918ffef1ce4bf7dcca9ce762b2ec63a005fc21e52cd4807b907498171a93c0328434908f78d2be1d125adce1249fe91e3f39abe79d85579d23fa8
+"@nomiclabs/hardhat-solhint@npm:^5.0.0":
+  version: 5.0.0
+  resolution: "@nomiclabs/hardhat-solhint@npm:5.0.0"
+  checksum: 10/3708bac7e0983faee96faf79daeae71953ec7e2c78f5b649d64d73f4d4bca3899e55610db61c91825185b4873d2fe91ccd768c2e5b4db133216ca5229cdd2518
   languageName: node
   linkType: hard
 
@@ -7607,13 +7603,6 @@ __metadata:
   dependencies:
     "@sinonjs/commons": "npm:^3.0.0"
   checksum: 10/78155c7bd866a85df85e22028e046b8d46cf3e840f72260954f5e3ed5bd97d66c595524305a6841ffb3f681a08f6e5cef572a2cce5442a8a232dc29fb409b83e
-  languageName: node
-  linkType: hard
-
-"@solidity-parser/parser@npm:^0.19.0":
-  version: 0.19.0
-  resolution: "@solidity-parser/parser@npm:0.19.0"
-  checksum: 10/2136708ecc988b534efcf836e95f4f02a1452ab0c026438014c35ce31b26dc011cc8c512d502fc7bcb968f850ab7e524838292bc36cad6a144fedb4c29685587
   languageName: node
   linkType: hard
 
@@ -23770,38 +23759,6 @@ __metadata:
   bin:
     solhint: solhint.js
   checksum: 10/ccccfe72390989fe4e4827e9635ef41605f966a1efb835bb9c231b5e4b9edcd0ccd60602668aba3365c385e89f8ca383e32570cf1148f7a81e8bb44d69b5ddf7
-  languageName: node
-  linkType: hard
-
-"solhint@npm:~5.0.2":
-  version: 5.0.5
-  resolution: "solhint@npm:5.0.5"
-  dependencies:
-    "@solidity-parser/parser": "npm:^0.19.0"
-    ajv: "npm:^6.12.6"
-    antlr4: "npm:^4.13.1-patch-1"
-    ast-parents: "npm:^0.0.1"
-    chalk: "npm:^4.1.2"
-    commander: "npm:^10.0.0"
-    cosmiconfig: "npm:^8.0.0"
-    fast-diff: "npm:^1.2.0"
-    glob: "npm:^8.0.3"
-    ignore: "npm:^5.2.4"
-    js-yaml: "npm:^4.1.0"
-    latest-version: "npm:^7.0.0"
-    lodash: "npm:^4.17.21"
-    pluralize: "npm:^8.0.0"
-    prettier: "npm:^2.8.3"
-    semver: "npm:^7.5.2"
-    strip-ansi: "npm:^6.0.1"
-    table: "npm:^6.8.1"
-    text-table: "npm:^0.2.0"
-  dependenciesMeta:
-    prettier:
-      optional: true
-  bin:
-    solhint: solhint.js
-  checksum: 10/07cce3796e0123fda1e27bb0f81fb94290fb0d4bddc703a10236c81403a3a09fe1bfcbf37c583590778509546b92d43c0799456b4ae9dd183233fd8fe6e88554
   languageName: node
   linkType: hard
 
