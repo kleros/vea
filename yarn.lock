@@ -5063,7 +5063,7 @@ __metadata:
     hardhat-deploy-ethers: "npm:^0.4.2"
     hardhat-deploy-tenderly: "npm:^0.2.1"
     hardhat-gas-reporter: "npm:^2.3.0"
-    hardhat-tracer: "npm:^3.2.1"
+    hardhat-tracer: "npm:^3.4.0"
     hardhat-watcher: "npm:^2.5.0"
     json-schema: "npm:^0.4.0"
     mocha: "npm:^10.2.0"
@@ -15604,9 +15604,9 @@ __metadata:
   languageName: node
   linkType: hard
 
-"hardhat-tracer@npm:^3.2.1":
-  version: 3.2.1
-  resolution: "hardhat-tracer@npm:3.2.1"
+"hardhat-tracer@npm:^3.4.0":
+  version: 3.4.0
+  resolution: "hardhat-tracer@npm:3.4.0"
   dependencies:
     chalk: "npm:^4.1.2"
     debug: "npm:^4.3.4"
@@ -15615,7 +15615,7 @@ __metadata:
   peerDependencies:
     chai: 4.x
     hardhat: ">=2.22.5 <3.x"
-  checksum: 10/963afeb42c1ed30704877c3b521afc748e60042d218cef333fc11d3246f544267c303df0effc1e2a5cac9cc8a9ec744fda6ceb4e3fc156d3e17f4cfb766f6ab1
+  checksum: 10/cdbab3bc60b73156866b5fdc27486ef75894094f67382dad28f0868ab167116787c61d9ab430a61ac49fb1787a47da9281fb421e8dc6fefc9dd4fa7660ad3f60
   languageName: node
   linkType: hard
 
